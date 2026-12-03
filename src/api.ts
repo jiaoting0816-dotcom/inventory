@@ -1,3 +1,4 @@
+import {importGet,importPost} from './link-import.mjs';
 import {previewBatchDeletion} from './batch-deletion.mjs';
 import {validId,validatePrivatePool,ownerPrivateAssets} from './private-pools.mjs';
 import {modelFailure} from './text-model.mjs';
@@ -25,6 +26,7 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
  if(path==='auth/status'){let owner=await db().prepare("SELECT value FROM settings WHERE key='owner'").first();return json({account:a?accountInfo(a):null,canSetup:!owner,ownerReady:!!owner})}
  if(!a)return json({error:'请登录后使用'},401);
  if(path==='account')return json(accountInfo(a));
+ if(path==='link-import')return json(await importGet(db(),a,new URL(req.url).searchParams.get('id')));
  if(path==='text-intake/config')return json({configured:!!(env as any).DEEPSEEK_API_KEY,enabled:(env as any).TEXT_MODEL_ENABLED==='true',daily_usd:1,monthly_usd:5});
  if(path==='text-intake/status'){const key=new URL(req.url).searchParams.get('key')||'';const row=await db().prepare('SELECT status,result FROM text_model_requests WHERE account_id=? AND request_key=?').bind(a.id,key).first();return json(modelFailure(row)||(row?.status==='complete'?{draft:JSON.parse(row.result)}:{pending:!!row,missing:!row}))}
  if(path==='accounts'){if(a.role!=='owner')return json({error:'仅管理员可操作'},403);let rows=await db().prepare('SELECT id,username,display_name,role,status,created_at,last_seen FROM accounts ORDER BY created_at').all();let inv=await db().prepare('SELECT hash,label,created_at,expires,used_by,revoked FROM invites ORDER BY created_at DESC').all();return json({accounts:rows.results.map(accountInfo),invites:inv.results})}
@@ -39,7 +41,7 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
 
  if(path.startsWith('media/')){if(!ownsImage(state,'/api/'+path))return json({error:'未找到图片'},404);let obj=await imageStore(db()).get(path.slice(6));if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata?.contentType||'image/jpeg','Cache-Control':'no-store'}})}
  if(path==='state'){const assets=(await db().prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);return json({...state,inventory_summaries:inventorySummaries(state,[...assets,...await ownerPrivateAssets(db(),a.id)])})}if(path==='backup')return json(state);return json({error:'未找到'},404)
- }catch{return json({error:'读取失败，请稍后重试'},500)}}
+ }catch(e:any){return json({error:e.status===404?'未找到记录':'读取失败，请稍后重试'},e.status===404?404:500)}}
 export async function POST(req:Request){let url=new URL(req.url),path=url.pathname.slice(5);if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)return json({error:'不允许跨站请求'},403);if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'需要JSON'},415);
  try{let raw=await req.text();if(raw.length>12000000)throw Error('请求过大');let body=JSON.parse(raw);if(!body||typeof body!=='object'||Array.isArray(body))throw Error('无效请求');let d=db();
  if(path==='auth/logout'){let token=req.headers.get('cookie')?.match(/merch_session=([a-f0-9]{64})/)?.[1];if(token)await d.prepare('DELETE FROM sessions WHERE hash=?').bind(await hash(token)).run();return json({ok:true},200,{'Set-Cookie':clearCookie})}
@@ -63,6 +65,7 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  return json({error:'未知操作'},404)}
 
  if(body.expected_account_id&&body.expected_account_id!==a.id)return json({error:'登录账号已变化，请刷新后重试'},409);
+ if(path.startsWith('link-import/'))return json(await importPost(d,a,path.slice(12),body));
  if(path==='private-pools/upload'){
  if(!validId(body.pool_id)||!validId(body.request_key))throw Error('上传编号无效');const previous=await d.prepare('SELECT id FROM private_media WHERE owner_id=? AND request_key=?').bind(a.id,body.request_key).first();if(previous)return json({url:'/api/private-media/'+previous.id});
  if(typeof body.data!=='string'||body.data.length>3000000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(body.data))throw Error('图片须为PNG、JPEG或WebP，原图最大2.25MB；请另存压缩副本后上传');
@@ -108,4 +111,4 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  if(path==='account/import'){let state=validateBackup(body),existing=JSON.parse(a.payload);state.preferences=state.preferences||existing.preferences;if(existing.items.length||existing.sales.length||existing.batches.length)throw Error('仅空仓库可以导入备份，避免覆盖现有记录');const cache=new Map();async function upload(data){if(!data)return '';if(cache.has(data))return cache.get(data);let [header,b64]=data.split(','),key=a.id+'/'+crypto.randomUUID();await imageStore(db()).put(key,Uint8Array.from(atob(b64),(c:any)=>c.charCodeAt(0)),{httpMetadata:{contentType:header.slice(5).split(';')[0]}});let url='/api/media/'+key;cache.set(data,url);return url}for(let item of state.items){item.image=await upload(item.image);let images=JSON.parse(item.member_images||'{}');for(let key of Object.keys(images))images[key]=await upload(images[key]);item.member_images=JSON.stringify(images)}let result=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(state),a.id,a.revision).run();if(!result.meta.changes)throw Error('仓库刚刚有更新，请刷新后再导入');return json({ok:true})}
  for(let row of body.rows||[]){if(row.image){if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.image)||row.image.length>3000000)throw Error('图片格式无效或过大');let [header,data]=row.image.split(','),bytes=Uint8Array.from(atob(data),(c:any)=>c.charCodeAt(0)),key=a.id+'/'+crypto.randomUUID();await imageStore(db()).put(key,bytes,{httpMetadata:{contentType:header.slice(5).split(';')[0]}});row.image='/api/media/'+key}}
  for(let attempt=0;attempt<4;attempt++){let row=await d.prepare("SELECT revision,payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();if(!row)return json({error:'账号已停用'},403);let state=JSON.parse(row.payload);mutate(state,path,body);let result=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(state),a.id,row.revision).run();if(result.meta.changes)return json({ok:true,...(path==='intake'?{receipt:body.request_key?receiptFor(state,body.request_key):state.intake_receipts?.at(-1)}:{})})}return json({error:'其他设备刚更新了库存，请重试'},409)
- }catch(e:any){let message=e.message||'保存失败';if(/UNIQUE constraint/.test(message))message=path.startsWith('private-pools/')?'该私人卡池已存在，请刷新目录后继续编辑原卡池':'用户名已被使用，请换一个';else if(/D1_|SQLITE|database/i.test(message))return json({error:'保存结果待确认，请核查原请求结果'},503);return json({error:message,...(e.issues?{issues:e.issues}:{})},400)}}
+ }catch(e:any){let message=e.message||'保存失败';if(/UNIQUE constraint/.test(message))message=path.startsWith('link-import/')?'目录存在冲突，请关联已有卡池或核查原请求':path.startsWith('private-pools/')?'该私人卡池已存在，请刷新目录后继续编辑原卡池':'用户名已被使用，请换一个';else if(/D1_|SQLITE|database/i.test(message))return json({error:'保存结果待确认，请核查原请求结果'},503);return json({error:message,...(e.issues?{issues:e.issues}:{})},e.status===403?403:400)}}
