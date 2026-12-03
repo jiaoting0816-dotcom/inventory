@@ -14,3 +14,8 @@ IAB电脑和390px手机实际页面验证搜索/多版本/校对/草稿恢复/�
 私有备份：上级版本记录/2026-12-04-链接导入前/code.tar、production-predeploy.sql及predeploy-manifest.json。完整SQL恢复到内存校验integrity_check=ok，15,887,931字节，SHA256 59423fc6f692deb35838a0ed9ef221fd778eb2a5cb9f1eee0f868ff8d6f72e21。
 迁移0006仅新增三张导入/来源/原子保护表；不修改accounts.payload。生产部署结果另存私有发布凭据并在交接记录登记。
 回退基线2.9.1.0 / 62326f1 / Worker c17593db-fb4a-4e87-afc8-111083a0d42a。切回该Worker代码版本，保留当前D1及新增目录；旧版不显示链接导入，但已保存私人/公共目录仍可用于原入库。禁止恢复旧SQL覆盖上线后的采购或销售。
+
+## 实际发布结果
+生产代码提交7c98a0fe518e4df53bb718e2592527248482f396，Worker版本677d0193-6160-4166-a94e-87ae5a333eed。线上/version.json=2.9.2.0，导入JS/CSS和卡池入口资源与提交逐字一致，未登录API返回401。GitHub run 47173449904成功。
+发布前后11张原有业务表逐行相同，新增三表为空；未把隔离样例公开或写成生产采购。代理真实登录完整验收在隔离云/本地账号进行；生产浏览器验证入口及登录保护，未借用原账号进行测试写入。私有发布凭据和截图位于备份目录release-result.json、desktop-final.jpg、mobile-final.jpg。
+回退可在Cloudflare的merch-inventory部署历史中选择c17593db-fb4a-4e87-afc8-111083a0d42a恢复流量，或用本项目隔离登录的wrangler rollback该版本；保留数据库，不删除0006新增表。
