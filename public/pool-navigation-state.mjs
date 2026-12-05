@@ -2,6 +2,7 @@
 export function landing(store,search=''){
  const params=new URLSearchParams(search),requested=params.get('private');
  if(requested)return {id:'private:'+requested};
+ if(params.get('public'))return {assetId:params.get('public')};
  store.current=null;
  if(params.get('return')!=='1'){store.tab='public';store.filters={};store.filtersByTab={};store.homeScroll=0;}
  return {id:null};

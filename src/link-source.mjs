@@ -1,3 +1,4 @@
+import {confirmed} from '../public/link-review-core.mjs';
 // Read-only adapter for the public fan-run archive. Never executes source HTML/scripts.
 export const SOURCE='https://cards.shiishopping.com';
 export const DATA='https://gmmtv-api.hern-napha.workers.dev';
@@ -26,4 +27,4 @@ export function parseCards(collection,rows,artists,assets=[]){if(!Array.isArray(
  return {source_id:c.id,source_number:String(c.coll_num||''),source_name:String(c.name||''),artist_ids:c.artist_ids||[],artist_names:people.map(a=>a.name),group:match.group,member:match.member,version,candidates:match.candidates,evidence:match.evidence,pending:!!match.pending||!version||people.length!==(c.artist_ids||[]).length,image:'',source_image:'',image_status:'pending',confirmed:false};
  }).sort((a,b)=>a.source_number.localeCompare(b.source_number,undefined,{numeric:true})||a.source_id.localeCompare(b.source_id));}
 export function mergeSource(previous,incoming){const old=new Map((previous||[]).map(c=>[c.source_id,c])),changes=[];const cards=incoming.map(c=>{const p=old.get(c.source_id);old.delete(c.source_id);if(!p){changes.push({id:c.source_id,kind:'新增',name:c.source_name});return c}const changed=['source_name','source_number','source_image'].filter(k=>p[k]!==c[k]);if(changed.length)changes.push({id:c.source_id,kind:'来源资料变化',fields:changed,name:c.source_name});return {...c,...p,latest_source:c,missing_from_source:false}});for(const p of old.values()){cards.push({...p,missing_from_source:true});changes.push({id:p.source_id,kind:'源站暂缺，保留旧卡面',name:p.source_name})}return {cards,changes};}
-export function importCounts(d){const cards=d.cards||[];return {acquired:cards.filter(c=>!c.missing_from_source).length,retained:cards.length,images:cards.filter(c=>c.image).length,missing:cards.filter(c=>!c.image).length,pending:cards.filter(c=>!c.confirmed&&(c.pending||!c.image)).length};}
+export function importCounts(d){const cards=d.cards||[];return {acquired:cards.filter(c=>!c.missing_from_source).length,retained:cards.length,images:cards.filter(c=>c.image).length,missing:cards.filter(c=>!c.image).length,pending:cards.filter(c=>!confirmed(c)).length};}
