@@ -13,5 +13,78 @@ detail=function(id){
  $('#fields').querySelectorAll('[data-source-sale]').forEach(b=>b.onclick=()=>originalInventorySale(+b.dataset.sourceSale));
  $('#fields').querySelectorAll('[data-link-batch]').forEach(b=>b.onclick=()=>openCardLink(g,+b.dataset.linkBatch));
 };
-openSale=function(id){const g=summaryFor(id);if(g?.source_ids.length>1){detail(id);toast('请在汇总详情中选择来源登记售出，原批次成本保持独立。')}else originalInventorySale(id)};
+openSale=function(id){
+ const group=summaryFor(id);
+ if(!group)return originalInventorySale(id);
+ mode='summary-sale';selected=group.id;
+ const storageKey='summary-sale:'+me.id+':'+group.id;
+ let pending=null,working=false;
+ try{pending=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch{}
+ const cards=group.cards.map(card=>({card,available:card.batches.filter(b=>!b.reserved).reduce((n,b)=>n+b.remaining,0)})).filter(x=>x.available>0);
+ modal('登记售出 · '+group.series+' · '+(window.roleDisplay?.displayRole(group.ip)||group.ip),`
+  <fieldset id="summarySaleInputs"><div class="grid">
+   ${cards.map(({card,available},n)=>`<label>${esc(window.roleDisplay?.displayMember(card.name)||card.name)} · 可售 ${available}
+    <input type="number" data-summary-sale="${n}" value="0" min="0" max="${available}" step="1"></label>`).join('')||'<p>当前没有可售卡面。</p>'}
+   ${field('gross','整单实付（元）','number','','required min="0" step=".01"')}
+   ${field('shipping','邮费（元）','number','0','min="0" step=".01"')}
+   ${field('date','售出日期','date',today(),'required')}
+   <label class="wide">销售备注<textarea name="note" maxlength="1000"></textarea></label>
+  </div></fieldset><p id="summarySaleFeedback" role="status"></p>
+  <button type="button" id="summarySalePreview">检查并预览</button>
+  <button type="button" id="summarySaleSave" hidden>确认售出</button>`,'');
+ const inputs=$('#summarySaleInputs'), preview=$('#summarySalePreview'), save=$('#summarySaleSave'), status=$('#summarySaleFeedback');
+ let reviewed=null;
+ function sync(){
+  inputs.disabled=working||!!pending;
+  preview.disabled=working||!!pending;
+  save.hidden=!reviewed&&!pending;
+  save.disabled=working;
+  save.textContent=pending?'核查结果 / 安全重试':'确认售出';
+ }
+ if(pending)status.textContent='原订单结果待确认，订单内容已保留。';
+ sync();
+ inputs.oninput=()=>{reviewed=null;status.textContent='';sync()};
+ async function saleRequest(path,body){
+  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({...body,expected_account_id:me.id}),signal:AbortSignal.timeout(30000)});
+  const payload=await response.json();
+  if(!response.ok)throw Object.assign(Error(payload.error||'请求失败'),{definite:response.status<500&&response.status!==409});
+  return payload;
+ }
+ preview.onclick=async()=>{
+  const form=new FormData($('#form'));
+  if(![...inputs.querySelectorAll('input')].every(x=>x.reportValidity()))return;
+  const body={...Object.fromEntries(form),item_id:group.id,request_key:crypto.randomUUID(),
+   cards:[...inputs.querySelectorAll('[data-summary-sale]')].filter(x=>Number(x.value)>0).map(x=>({id:cards[+x.dataset.summarySale].card.id,qty:x.value}))};
+  working=true;reviewed=null;sync();status.textContent='正在核对库存…';
+  try{
+   const result=await saleRequest('summary-sale/preview',body);
+   reviewed={...body,token:result.token};
+   status.textContent=`售出 ${result.quantity} 张 · 净收入 ${yuan(result.revenue)}`+
+    (financeVisible()?result.costKnown?` · 售出成本 ${yuan(result.cost)}`:' · 部分成本待补':'');
+  }catch(e){status.textContent=e.message}
+  finally{working=false;sync()}
+ };
+ save.onclick=async()=>{
+  if(working)return;
+  const retry=!!pending;
+  if(!pending){
+   try{sessionStorage.setItem(storageKey,JSON.stringify(reviewed));pending=reviewed}
+   catch{status.textContent='无法保留订单凭据，请启用浏览器存储后重试。';return}
+  }
+  working=true;sync();status.textContent=retry?'正在核查原订单…':'正在保存订单…';
+  let saved=false;
+  try{
+   if(retry)await load();
+   if(!retry||!(db.summary_sale_requests?.includes(pending.request_key)||db.orders?.some(o=>o.request_key===pending.request_key)))await saleRequest('summary-sale',pending);
+   saved=true;
+   await load();
+   sessionStorage.removeItem(storageKey);
+   $('#modal').close();toast('销售订单已登记');
+  }catch(e){
+   if(e.definite&&!saved){sessionStorage.removeItem(storageKey);pending=null;reviewed=null;status.textContent=e.message}
+   else status.textContent='订单结果待确认，已保留原请求。请核查后重试。';
+  }finally{working=false;sync()}
+ };
+};
 function openCardLink(g,batchId){const b=db.batches.find(b=>b.id===batchId),cards=g.cards.filter(c=>!c.legacy);mode='link-card';modal('关联待确认卡面',`<p>批次 #${b.id} · ${b.remaining} 张。仅关联卡面，不改写数量、成本或历史销售。若一批包含多个卡面，请返回原记录使用成员分配。</p><label>标准卡面<select id="linkVariant"><option value="">请选择</option>${cards.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label><button type="button" id="saveCardLink" ${cards.length?'':'disabled'}>确认关联</button><button type="button" id="backToSummary">返回库存汇总</button>${cards.length?'':'<p>暂无标准卡面，请先在卡池配置对应卡面。</p>'}`,'');$('#backToSummary').onclick=()=>detail(g.id);$('#saveCardLink').onclick=async()=>{const button=$('#saveCardLink');button.disabled=true;try{if(!$('#linkVariant').value)throw Error('请选择卡面');await post('/api/link-card',{item_id:g.id,batch_id:batchId,variant_id:$('#linkVariant').value,expected_variant_id:(db.card_links||[]).filter(l=>l.batch_id===batchId).at(-1)?.variant_id||''});await load();detail(g.id);toast('卡面已关联，原批次及销售保持不变')}catch(e){$('#error').textContent=e.message;button.disabled=false}}}

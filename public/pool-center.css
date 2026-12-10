@@ -81,3 +81,16 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #28
 .center-actions{display:flex;gap:8px;align-items:center}.center-actions>button,.action-menu>summary{min-height:42px;font-size:14px;background:white;border:1px solid #cbd6cd;border-radius:8px;padding:9px 12px;white-space:nowrap}.action-menu{position:relative}.action-menu>summary{list-style:none;cursor:pointer}.action-menu>summary::-webkit-details-marker{display:none}.action-menu>summary:after{content:' ▾';color:#617568}.menu-items{position:absolute;right:0;top:calc(100% + 6px);z-index:10;min-width:230px;padding:6px;background:white;border:1px solid #cbd6cd;border-radius:10px;box-shadow:0 8px 24px #243d3518}.menu-items a,.menu-items a:visited{display:block;color:#243d35;text-decoration:none;padding:11px;border-radius:6px}.menu-items a:hover{background:#edf3e9}.draft-links{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px;font-size:13px}.secondary-link,.secondary-link:visited{color:#315b48;text-underline-offset:4px}.draft-badge{color:#8b591e;font-size:12px}.tile button{min-height:42px}
 @media(max-width:600px){.page-header{grid-template-columns:minmax(100px,1fr) auto minmax(65px,1fr);gap:8px;min-height:60px;font-size:13px}.page-header #account{font-size:12px}.center-toolbar{display:grid;gap:14px;margin-top:18px}.pool-tabs{width:100%}.pool-tabs button{flex:1}.center-actions{display:grid;grid-template-columns:1fr 1.2fr .8fr;gap:8px}.center-actions>button,.action-menu>summary{padding:9px 7px;text-align:center;font-size:13px}.menu-items{position:absolute;right:0;min-width:min(250px,85vw)}.draft-links{gap:10px;font-size:12px}.draft-links span{flex-basis:100%}.filters{gap:8px;margin-top:16px}.filters input{flex-basis:100%}.page-header .back-link{white-space:nowrap}}
 @media(max-width:600px){.center-toolbar{grid-template-columns:minmax(0,1fr);justify-content:stretch}.center-actions{width:100%}.center-actions>.action-menu .menu-items{min-width:0;width:min(250px,calc(100vw - 28px))}.center-actions>.action-menu:nth-child(2) .menu-items{left:50%;right:auto;transform:translateX(-50%)}}
+#dialog.intake-receipt{width:80vw;max-width:1100px;padding:0;max-height:94dvh;overflow:hidden}
+.intake-receipt #closeDialog{display:none}
+.intake-receipt #dialogContent{display:flex;flex-direction:column;max-height:93dvh}
+.receipt-head,.receipt-actions{padding:.8rem 1rem;flex:none;display:flex;align-items:center;justify-content:space-between;gap:.8rem}
+.receipt-head h2,.receipt-head p,.receipt-scroll h3{margin:0 0 .3rem}
+.receipt-head button{align-self:flex-start;min-width:42px;font-size:1.2rem}
+.receipt-scroll{overflow:auto;padding:0 1rem}
+.receipt-scroll section{margin:0 0 .8rem}
+.receipt-scroll table{width:100%;min-width:440px;border-collapse:collapse;text-align:left;font-size:.9rem}
+.receipt-scroll td,.receipt-scroll th{padding:.45rem;border-bottom:1px solid #dce5db}
+.receipt-scroll th{position:sticky;top:0;background:#eef4ec;z-index:1}
+.receipt-actions{border-top:1px solid #dce5db;justify-content:flex-end}
+@media(max-width:600px){#dialog.intake-receipt{width:96vw;max-width:96vw}.receipt-head,.receipt-actions{padding:.6rem}.receipt-scroll{padding:0 .5rem}}

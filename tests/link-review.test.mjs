@@ -5,3 +5,10 @@ test('partial save retains unconfirmed fields and changed confirmation counts',(
 test('edits after request stay dirty after response, instead of being falsely marked saved',()=>{const sent={name:'x',cards:[card()]},local=structuredClone(sent);local.cards[0].member='new';const remote=structuredClone(sent);remote.revision=2;const result=mergeDraft(sent,local,remote);assert.equal(result.draft.cards[0].member,'new');assert.equal(dirtyCount(remote,result.draft),1);assert.equal(result.conflicts.length,0);});
 test('concurrent field conflicts keep local values and explicit remote alternatives',()=>{const base={name:'x',cards:[confirmCard(card())]},local=structuredClone(base),remote=structuredClone(base);local.cards[0].member='local';remote.cards[0].member='remote';const result=mergeDraft(base,local,remote);assert.equal(result.conflicts.length,1);assert.equal(result.conflicts[0].remote,'remote');assert.equal(result.draft.cards[0].member,'local');assert.equal(confirmed(result.draft.cards[0]),false);});
 test('automatic matching never counts as confirmation; unchanged legacy human choices are retained',()=>{assert.equal(confirmed(card()),false);const p=normalizeReview({cards:[{...card(),confirmed:true}]});assert.ok(confirmed(p.cards[0]));invalidate(p.cards[0]);assert.equal(confirmed(p.cards[0]),false);});
+
+test('首次公开或私人保存与已发布更新使用相同差异结构且保留确认',()=>{
+ const c=confirmCard(card()),p={category:'小卡',name:'测试卡池',month:'2026-11',cards:[c]};
+ const original=JSON.stringify(p);
+ for(const scope of ['public','private']){const delta=changes(null,p);assert.equal(delta.cards.length,1);assert.equal(delta.cards[0].before,null);assert.equal(delta.cards[0].after.member,c.member);assert.equal(delta.cards[0].after.version,c.version);}
+ assert.equal(changes(editable(p),p).cards.length,0);assert.equal(JSON.stringify(p),original);assert.equal(confirmed(c),true);
+});

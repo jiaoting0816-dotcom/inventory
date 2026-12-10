@@ -28,6 +28,9 @@ export function applyCardGroup(state,packageId,g){
   const item=matches[0],old=JSON.parse(item.members||'[]');if(old.some(m=>!g.members.includes(m)))fail('补图包缺少已有成员');
   const images=JSON.parse(item.member_images||'{}');let changed=false;for(const [m,url] of Object.entries(g.member_images||{})){if(!images[m]||g.mode==='replace-images'&&images[m]!==url){images[m]=url;changed=true}}
   const members=[...old,...g.members.filter(m=>!old.includes(m))];if(members.length!==old.length){changed=true;const choices=state.catalog.filter(c=>c.category===g.category&&c.series===g.series&&c.role.toLowerCase()===g.ip.toLowerCase());for(const c of choices)c.members=JSON.stringify(members);item.members=JSON.stringify(members)}
+  if(g.mode==='replace-images'&&String(packageId).startsWith('manual-image-')){
+   item.personal_images={...item.personal_images,...Object.fromEntries(Object.entries(g.member_images||{}).map(([m])=>[item.variants?.find(v=>v.name===m)?.id||m,m]))};
+  }
   item.member_images=JSON.stringify(images);return {status:changed?'images':'skipped',name:g.name,qty:0,keep:0};
  }
  if(g.mode==='attach-images'){

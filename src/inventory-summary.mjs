@@ -1,3 +1,4 @@
+import {imageCorrectionKey} from './catalog-images.mjs';
 import {sameRole} from './pool-identity.mjs';
 const names=i=>JSON.parse(i.members||'[]');
 const images=i=>JSON.parse(i.member_images||'{}');
@@ -11,16 +12,26 @@ export function sameStyle(a,b){
  return a.series===b.series&&sameRole(product(a),product(b));
 }
 // Read-only projection: source IDs, batches, allocations and historical labels never move.
-export function inventorySummaries(state,assets=[]){
+export function inventorySummaries(state,assets=[],verifiedImages=new Set()){
  const groups=[];
  for(const item of state.items){const hits=groups.filter(g=>g.some(x=>sameStyle(x,item)));if(!hits.length)groups.push([item]);else{hits[0].push(item);for(const other of hits.slice(1)){hits[0].push(...other);groups.splice(groups.indexOf(other),1)}}}
  return groups.map(sources=>{
   const ordered=[...sources].sort((a,b)=>Number(!!b.standard_intake)-Number(!!a.standard_intake)||a.id-b.id),primary=ordered[0];
-  const catalog=assets.filter(a=>sources.some(i=>sameStyle(i,a))),descriptors=new Map();
+  const catalog=[...assets.filter(a=>sources.some(i=>sameStyle(i,a))),...assets.filter(a=>!sources.some(i=>sameStyle(i,a))&&a.variants?.some(v=>sources.some(i=>i.variants?.some(x=>x.id===v.id))))],descriptors=new Map();
   // Current catalog names win by fixed ID, historical names remain aliases for old batches.
-  for(const a of [...catalog,...ordered])for(const v of a.variants||[]){let d=descriptors.get(v.id);if(!d){d={id:v.id,name:v.name,aliases:[],image:images(a)[v.name]||'',batches:[]};descriptors.set(v.id,d)}for(const alias of [v.name,...(v.aliases||[])])if(!d.aliases.includes(alias))d.aliases.push(alias)}
-  // Keep private image overrides scoped to this account.
-  for(const i of [...ordered].reverse())for(const v of i.variants||[]){const pic=images(i)[v.name];if(pic&&descriptors.has(v.id)&&!(String(i.pool_id||'').startsWith('private-')&&pic.startsWith('/api/private-media/')&&catalog.some(a=>a.variants?.some(x=>x.id===v.id))))descriptors.get(v.id).image=pic}
+  for(const a of [...catalog,...ordered])for(const v of a.variants||[]){if(catalog.includes(a)&&!sources.some(i=>sameStyle(i,a)||i.variants?.some(x=>x.id===v.id)))continue;let d=descriptors.get(v.id);if(!d){d={id:v.id,name:v.name,aliases:[],image:images(a)[v.name]||'',batches:[]};descriptors.set(v.id,d)}for(const alias of [v.name,...(v.aliases||[])])if(!d.aliases.includes(alias))d.aliases.push(alias)}
+  // Use the current catalog for inherited gallery images and individually verified stale copies.
+  const standardIds=new Set(catalog.flatMap(a=>(a.variants||[]).map(v=>v.id)));
+  for(const i of [...ordered].reverse())for(const v of i.variants||[]){
+   const d=descriptors.get(v.id);
+   if(!d)continue;
+   const historic=images(i)[v.name];
+   const personal=images(i)[i.personal_images?.[v.id]||i.personal_images?.[v.name]];
+   if(personal)d.image=personal;
+   else if(historic&&(!standardIds.has(v.id)||
+    (!historic.startsWith('/api/library-media/')&&!historic.startsWith('/api/private-media/')&&
+    !verifiedImages.has(imageCorrectionKey(i.id,v.id,historic)))))d.image=historic;
+  }
   const ids=sources.map(i=>i.id),bs=state.batches.filter(b=>ids.includes(b.item_id)),cards=[...descriptors.values()];
   const resolveName=m=>cards.filter(c=>c.aliases?.includes(m));
   for(const b of bs){const link=(state.card_links||[]).filter(l=>l.batch_id===b.id).at(-1);let card=descriptors.get(link?.variant_id||b.variant_id);

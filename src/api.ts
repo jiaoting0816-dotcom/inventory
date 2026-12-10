@@ -1,5 +1,7 @@
+import {imageCorrectionsFor} from './catalog-images.mjs';
+import {shareGet,sharePost} from './inventory-shares.mjs';
 import {importGet,importPost} from './link-import.mjs';
-import {previewBatchDeletion} from './batch-deletion.mjs';
+import {previewBatchDeletion,previewBatchDeletions} from './batch-deletion.mjs';
 import {validId,validatePrivatePool,ownerPrivateAssets} from './private-pools.mjs';
 import {modelFailure} from './text-model.mjs';
 import {validateTextDraft} from './text-intake-draft.mjs';
@@ -16,7 +18,7 @@ import {validateBackup} from './backup.mjs';
 import { env } from 'cloudflare:workers';
 
 
-import { mutate,previewBulkSale } from './inventory.mjs';
+import { mutate,previewBulkSale,previewSummarySale } from './inventory.mjs';
 import {isOwnerSetup,random,hash,passwordHash,same,credentials,emptyState,ownsImage,accountInfo,rateLimit,sessionAccount,newSession} from './accounts.mjs';
 
 const json=(x:any,status=200,headers:any={})=>Response.json(x,{status,headers:{'Cache-Control':'no-store',...headers}});
@@ -25,6 +27,10 @@ const clearCookie='merch_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-A
 export async function GET(req:Request){try{let path=new URL(req.url).pathname.slice(5),a=await sessionAccount(db(),req);
  if(path==='auth/status'){let owner=await db().prepare("SELECT value FROM settings WHERE key='owner'").first();return json({account:a?accountInfo(a):null,canSetup:!owner,ownerReady:!!owner})}
  if(!a)return json({error:'请登录后使用'},401);
+ if(path.startsWith('inventory-share/')){
+  const result=await shareGet(db(),a,path.slice(16),new URL(req.url));
+  return result instanceof Response?result:json(result);
+ }
  if(path==='account')return json(accountInfo(a));
  if(path==='link-import')return json(await importGet(db(),a,new URL(req.url).searchParams.get('id')));
  if(path==='text-intake/config')return json({configured:!!(env as any).DEEPSEEK_API_KEY,enabled:(env as any).TEXT_MODEL_ENABLED==='true',daily_usd:1,monthly_usd:5});
@@ -40,7 +46,7 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
  if(path.startsWith('library-media/')){let [,id,part]=path.split('/'),row=await db().prepare('SELECT * FROM shared_assets WHERE id=?').bind(id).first();if(!row||(!row.active&&!ownsImage(state,'/api/'+path)))return json({error:'未找到图片'},404);let source=assetImage(row,part);if(!source)return json({error:'未找到图片'},404);let obj=source.startsWith('/api/media/')?await imageStore(db()).get(source.slice(11)):null;if(!obj&&source.startsWith('data:image/')){let[h,b]=source.split(',');obj={body:Uint8Array.from(atob(b),c=>c.charCodeAt(0)),httpMetadata:{contentType:h.slice(5).split(';')[0]}}}if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType,'Cache-Control':'private, max-age=300'}})}
 
  if(path.startsWith('media/')){if(!ownsImage(state,'/api/'+path))return json({error:'未找到图片'},404);let obj=await imageStore(db()).get(path.slice(6));if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata?.contentType||'image/jpeg','Cache-Control':'no-store'}})}
- if(path==='state'){const assets=(await db().prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);return json({...state,inventory_summaries:inventorySummaries(state,[...assets,...await ownerPrivateAssets(db(),a.id)])})}if(path==='backup')return json(state);return json({error:'未找到'},404)
+ if(path==='state'){const assets=(await db().prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);return json({...state,inventory_summaries:inventorySummaries(state,[...assets,...await ownerPrivateAssets(db(),a.id)],await imageCorrectionsFor(db(),a.id))})}if(path==='backup')return json(state);return json({error:'未找到'},404)
  }catch(e:any){return json({error:e.status===404?'未找到记录':'读取失败，请稍后重试'},e.status===404?404:500)}}
 export async function POST(req:Request){let url=new URL(req.url),path=url.pathname.slice(5);if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)return json({error:'不允许跨站请求'},403);if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'需要JSON'},415);
  try{let raw=await req.text();if(raw.length>12000000)throw Error('请求过大');let body=JSON.parse(raw);if(!body||typeof body!=='object'||Array.isArray(body))throw Error('无效请求');let d=db();
@@ -65,6 +71,7 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  return json({error:'未知操作'},404)}
 
  if(body.expected_account_id&&body.expected_account_id!==a.id)return json({error:'登录账号已变化，请刷新后重试'},409);
+ if(path.startsWith('inventory-share/'))return json(await sharePost(d,a,path.slice(16),body));
  if(path.startsWith('link-import/'))return json(await importPost(d,a,path.slice(12),body));
  if(path==='private-pools/upload'){
  if(!validId(body.pool_id)||!validId(body.request_key))throw Error('上传编号无效');const previous=await d.prepare('SELECT id FROM private_media WHERE owner_id=? AND request_key=?').bind(a.id,body.request_key).first();if(previous)return json({url:'/api/private-media/'+previous.id});
@@ -86,9 +93,27 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  }
  if(path==='text-intake/organize'){if(!Array.isArray(body.pool_ids)||!body.pool_ids.length||body.pool_ids.length>5||body.pool_ids.some(x=>typeof x!=='string'))throw Error('请选择1至5个卡池');const all=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const assets=all.filter(x=>body.pool_ids.includes(JSON.stringify([x.category,x.series])));return json(await organizeText({db:d,env,account:a.id,body,assets}))}
  if(path==='text-intake/preview'){const assets=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const preview=validateTextDraft(body.draft,assets,body.text);if(preview.issues.length)return json(preview,400);const state=JSON.parse(a.payload);mutate(state,'intake',{source:'text',rows:preview.rows.map(r=>applyAsset(r,assets.find(a=>a.id===r.shared_id)))});return json(preview)}
- if(path==='adjust-group/preview'||path==='gift-move/preview'){const state=JSON.parse(a.payload);mutate(state,path.replace('/preview',''),body);return json({ok:true})}
+ if(path==='adjust-group/preview'){
+  const before=JSON.parse(a.payload),after=structuredClone(before);
+  mutate(after,'adjust-group',body);
+  const ids=new Set(body.operations.map(o=>+o.item_id));
+  const totals=state=>state.batches.filter(b=>ids.has(b.item_id)&&b.remaining>0).reduce((n,b)=>{
+   n[b.reserved?'reserved':'available']+=b.remaining;
+   if(b.cost_known===false)n.pending+=b.remaining;
+   else n.cost+=b.remaining_cost;
+   return n;
+  },{available:0,reserved:0,pending:0,cost:0});
+  return json({before:totals(before),after:totals(after)});
+ }
+ if(path==='gift-move/preview'){const state=JSON.parse(a.payload);mutate(state,'gift-move',body);return json({ok:true})}
+ if(path==='delete-batches/preview')return json(previewBatchDeletions(JSON.parse(a.payload),body));
  if(path==='delete-batch/preview')return json(previewBatchDeletion(JSON.parse(a.payload),body));
  if(path==='correct-batch/preview')return json(previewBatchCorrection(JSON.parse(a.payload),body));
+ if(path==='summary-sale'||path==='summary-sale/preview'){
+  const rows=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results;
+  body._assets=[...rows.map(publicAsset),...await ownerPrivateAssets(d,a.id)];
+  if(path.endsWith('/preview'))return json(previewSummarySale(JSON.parse(a.payload),body));
+ }
  if(path==='bulk-sale-new/preview')return json(previewBulkSale(JSON.parse(a.payload),body));
  if(path==='bulk-sales/preview')return json(salesPreview(JSON.parse(a.payload),body));
  if(path.startsWith('bulk-cost')&&body.expected_account_id&&body.expected_account_id!==a.id)return json({error:'登录账号已变化，请刷新后重新核对'},409);

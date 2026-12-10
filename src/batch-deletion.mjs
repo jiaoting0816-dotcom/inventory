@@ -17,3 +17,31 @@ export function deleteBatch(s,r){
  if(p.blockers.length)throw Error(p.blockers.map(x=>x.text).join('；'));
  const b=s.batches.find(b=>b.id===+r.batch_id);b.deletion={key:r.request_key,at:new Date().toISOString(),reason:r.reason.trim(),before:p.before};b.remaining=0;b.remaining_cost=0;
 }
+
+export function previewBatchDeletions(state, request) {
+ const ids=request.batch_ids;
+ if(!Array.isArray(ids)||!ids.length||ids.length>50||new Set(ids).size!==ids.length||
+ !ids.every(id=>Number.isSafeInteger(id)&&id>0))throw Error('请选择1至50个不同的批次');
+ const rows=ids.map(batch_id=>previewBatchDeletion(state,{batch_id,reason:request.reason}));
+ return {rows,token:JSON.stringify(rows.map(row=>row.token))};
+}
+
+export function deleteBatches(state, request) {
+ if(!/^[-a-zA-Z0-9]{16,90}$/.test(request.request_key||''))throw Error('请求标识无效');
+ const previous=state.batches.filter(b=>b.deletion?.group_key===request.request_key);
+ if(previous.length){
+  if(JSON.stringify(previous.map(b=>b.id).sort((a,b)=>a-b))!==JSON.stringify([...request.batch_ids].sort((a,b)=>a-b)))
+   throw Error('请求编号已用于其他批次');
+  return;
+ }
+ const preview=previewBatchDeletions(state,request);
+ if(preview.token!==request.token)throw Error('批次或关联记录已变化，请重新预览');
+ const blockers=preview.rows.flatMap(r=>r.blockers.map(b=>'批次 #'+r.before.id+'：'+b.text));
+ if(blockers.length)throw Error(blockers.join('；'));
+ const copy=structuredClone(state);
+ preview.rows.forEach((row,i)=>{
+  deleteBatch(copy,{...request,batch_id:row.before.id,token:row.token,request_key:request.request_key+'-'+i});
+  copy.batches.find(b=>b.id===row.before.id).deletion.group_key=request.request_key;
+ });
+ Object.assign(state,copy);
+}

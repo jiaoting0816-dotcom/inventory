@@ -7,3 +7,5 @@
 私人卡池、裁切及私有媒体任务先读 `docs/PRIVATE-POOLS.md`；详情默认布局和本次验收记录见 `docs/RELEASE-2.9.0.0.md`。不要把本机测试照片或生产副本提交到仓库。
 
 链接导入任务见 docs/LINK-IMPORT.md；从2.9.1.0继续增量开发，不覆盖旧版本。
+
+库存分享、跨来源售出、目录校对任务见 docs/INVENTORY-SHARING-REVISION.md。分享只读投影并逐请求查授权，图片证据和生产快照私存。
