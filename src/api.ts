@@ -20,6 +20,7 @@ import { env } from 'cloudflare:workers';
 
 import { mutate,previewBulkSale,previewSummarySale } from './inventory.mjs';
 import {purchaseHistory,planPurchase,purchaseResult} from './purchases.mjs';
+import {giftPlan} from './gift-expense.mjs';
 import {saleSources} from './summary-sale.mjs';
 import {isOwnerSetup,random,hash,passwordHash,same,credentials,emptyState,ownsImage,accountInfo,rateLimit,sessionAccount,newSession} from './accounts.mjs';
 
@@ -131,12 +132,15 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  if(path==='delete-batches/preview')return json(previewBatchDeletions(JSON.parse(a.payload),body));
  if(path==='delete-batch/preview')return json(previewBatchDeletion(JSON.parse(a.payload),body));
  if(path==='correct-batch/preview')return json(previewBatchCorrection(JSON.parse(a.payload),body));
- if(path==='summary-sale'||path==='summary-sale/preview'){
+ if(['gift-expense','gift-expense/preview','reverse-loose'].includes(path)&&body.expected_account_id!==a.id)return json({error:'账号已改变，请重新登录'},409);
+ if(path==='gift-expense'||path==='gift-expense/preview'||(path.startsWith('bulk-sale-new')&&body.gifts?.length)||path==='summary-sale'||path==='summary-sale/preview'){
   const current=JSON.parse(a.payload),ids=saleSources(current,body.item_id),items=current.items.filter(i=>ids.has(i.id));
+  if(Array.isArray(body.gifts))for(const g of body.gifts.slice(0,100))for(const id of saleSources(current,g.item_id)){if(!ids.has(id)){ids.add(id);items.push(current.items.find(i=>i.id===id))}}
   const values=(key:string)=>JSON.stringify([...new Set(items.map(i=>i[key]).filter(Boolean))]);
   const rows=(await d.prepare(`SELECT * FROM shared_assets WHERE active=1 AND (id IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.series') IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.pool_id') IN (SELECT value FROM json_each(?)))`).bind(values('shared_id'),values('series'),values('pool_id')).all()).results;
   body._assets=[...rows.map(publicAsset),...items.some(i=>i.pool_id?.startsWith('private-'))?await ownerPrivateAssets(d,a.id):[]];
-  if(path.endsWith('/preview'))return json(previewSummarySale(current,body));
+  if(path.startsWith('gift-expense')){delete body.date;if(path.endsWith('/preview'))return json(giftPlan(current,body))}
+  else if(path==='summary-sale/preview')return json(previewSummarySale(current,body));
  }
  if(path==='bulk-sale-new/preview')return json(previewBulkSale(JSON.parse(a.payload),body));
  if(path==='bulk-sales/preview')return json(salesPreview(JSON.parse(a.payload),body));

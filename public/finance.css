@@ -1,0 +1,30 @@
+.p1-wide{grid-column:1/-1;font-size:14px}
+.p1-figures,.p1-sale-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;padding:9px 12px;font-size:13px;color:#476352;background:#f4f7f1;border-radius:8px;margin:5px 0;overflow-wrap:anywhere}
+.p1-figures b{font-variant-numeric:tabular-nums;color:#1e4234}
+.p1-sale-line{justify-content:space-between;background:white;border-bottom:1px solid #e0e6df;margin:0}
+.p1-checks{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:15px 0}
+.p1-choice:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 72px;align-items:center;gap:8px;border-bottom:1px solid #e0e6df;padding:5px 0}
+.p1-choice label,.p1-checks label{display:flex;align-items:center;gap:8px;margin:0;font-size:13px}
+.p1-picker{max-height:32dvh;overflow:auto;overscroll-behavior:contain}
+.p1-picker input[type=checkbox],.p1-checks input[type=checkbox]{width:18px;height:18px;min-height:0;flex:none;accent-color:#19533e}
+#giftFields,#summarySaleInputs{min-width:0;border:0;padding:0;margin:0}
+#liveSale,#giftImpact:not(:empty){padding:12px;background:#eff6ee;color:#164632;border-radius:10px;white-space:pre-line;font-size:14px;font-weight:600;line-height:1.7}
+#orderGift{padding-top:12px}#orderGift summary,#accountDialog summary{cursor:pointer;padding:8px 0}
+#summarySaleInputs input:disabled{opacity:.58}
+.p1-no-stock-cost .grouped-stock :is(th:nth-child(4),td:nth-child(4)){display:none}
+#stockScope[hidden]{display:none}
+.toolbar:has(#stockScope){display:flex;flex-wrap:wrap;gap:8px}
+.toolbar #stockScope,.toolbar #status{width:auto;max-width:100%}
+@media(max-width:700px){.p1-choice input[type=number]{width:100%}.p1-figures{gap:5px 10px;font-size:12px}.toolbar:has(#stockScope)>*{min-width:0;flex:1 1 43%}.toolbar:has(#stockScope)>#search{flex-basis:100%}.p1-sale-line{padding:8px 0}.stats .stat strong{overflow-wrap:anywhere;font-size:clamp(16px,4.8vw,22px)}}
+dialog .p1-choice label,dialog .p1-checks label{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;text-align:left;gap:9px;min-width:0}
+dialog .p1-choice [type=checkbox]{margin:0}
+#modal:has(#summarySaleInputs) .modal-foot{position:static;margin-top:10px}
+#modal:has(#summarySaleInputs) #fields{padding-bottom:8px}
+#orderPicker input[type=search],#giftPick input[type=search]{width:100%;margin-bottom:6px}
+#giftReview,.p1-choice label{cursor:pointer}
+.p1-choice[hidden]{display:none}
+#summarySaleSave,#summarySalePreview{scroll-margin-bottom:70px}
+body.p1-hide-cost .summary-cost,body.p1-hide-average .summary-average{visibility:hidden}
+body.p1-hide-net .detail-center .p1-net,body.p1-hide-profit .p1-profit{display:none}
+#newSaleSummary{white-space:pre-line}
+#stockScope{min-width:96px}

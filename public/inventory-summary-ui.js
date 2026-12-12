@@ -20,32 +20,60 @@ openSale=function(id){
  const storageKey='summary-sale:'+me.id+':'+group.id;
  let pending=null,working=false;
  try{pending=JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch{}
- const cards=group.cards.map(card=>({card,available:card.batches.filter(b=>!b.reserved).reduce((n,b)=>n+b.remaining,0)})).filter(x=>x.available>0);
+ const cards=group.cards.map(card=>({card,available:card.batches.filter(b=>!b.reserved).reduce((n,b)=>n+b.remaining,0)}));
  modal('登记售出 · '+group.series+' · '+(window.roleDisplay?.displayRole(group.ip)||group.ip),`
   <fieldset id="summarySaleInputs"><div class="grid">
-   ${cards.map(({card,available},n)=>`<label>${esc(window.roleDisplay?.displayMember(card.name)||card.name)} · 可售 ${available}
-    <input type="number" data-summary-sale="${n}" value="0" min="0" max="${available}" step="1"></label>`).join('')||'<p>当前没有可售卡面。</p>'}
+   ${cards.map(({card,available},n)=>`<label>${esc(window.roleDisplay?.displayMember(card.name)||card.name)} · ${available?'可售 '+available:!card.batches.length?'未入库':card.batches.some(b=>b.reserved&&b.remaining)?'仅有自留':'可售已用完'}
+    <input type="number" data-summary-sale="${n}" ${available?"":"disabled"} value="0" min="0" max="${available}" step="1"></label>`).join('')||'<p>当前没有可售卡面。</p>'}
    ${field('gross','整单实付（元）','number','','required min="0" step=".01"')}
    ${field('shipping','邮费（元）','number','0','min="0" step=".01"')}
    ${field('date','售出日期','date',today(),'required')}
    <label class="wide">销售备注<textarea name="note" maxlength="1000"></textarea></label>
-  </div></fieldset><p id="summarySaleFeedback" role="status"></p>
+  </div><details id="orderGift"><summary>＋ 随单赠品（不计销售数量和收入）</summary><div id="orderPicker"></div></details>
+  </fieldset><p id="liveSale" aria-live="polite"></p><p id="summarySaleFeedback"  role="status"></p>
   <button type="button" id="summarySalePreview">检查并预览</button>
   <button type="button" id="summarySaleSave" hidden>确认售出</button>`,'');
  const inputs=$('#summarySaleInputs'), preview=$('#summarySalePreview'), save=$('#summarySaleSave'), status=$('#summarySaleFeedback');
  inputs.querySelectorAll('input[required]').forEach(el=>el.insertAdjacentHTML('beforebegin','<span class="op-required"> *</span>'));
  inputs.querySelector('[name=gross]').insertAdjacentHTML('beforebegin','<small tabindex="0" title="买家实际支付的整单金额，暂不扣除卖家承担的邮费。"> ⓘ</small>');
+ const selectedGifts=giftPicker($('#orderPicker'),()=>{});
+ function live(){
+  const f=displayFields(),value=k=>Math.round(Number(inputs.querySelector('[name='+k+']').value)*100);
+  const gross=value('gross'),shipping=value('shipping'),net=gross-shipping;
+  let cost=0,qty=0,known=true;
+  const date=inputs.querySelector('[name=date]').value;
+  for(const field of inputs.querySelectorAll('[data-summary-sale]')){
+   let left=+field.value;if(!Number.isSafeInteger(left)||left<=0)continue;
+   qty+=left;
+   const card=cards[+field.dataset.summarySale].card;
+   for(const b of card.batches.filter(b=>!b.reserved&&b.remaining&&b.date<=date).sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id)){
+    const q=Math.min(left,b.remaining);
+    if(!q)break;
+    if(b.cost_known===false)known=false;
+    cost+=Number((BigInt(b.remaining_cost)*BigInt(q)+BigInt(Math.floor(b.remaining/2)))/BigInt(b.remaining));
+    left-=q;
+   }
+   if(left){$('#liveSale').textContent=card.name+'：该日期前可售不足';return}
+  }
+  const paid=inputs.querySelector('[name=gross]').value!=='';
+  $('#liveSale').textContent=[qty+' 张','实付 '+(paid?yuan(gross):'待填'),'邮费 '+yuan(shipping),
+   f.net&&paid?'净收入 '+yuan(net):'',f.profit?'售出成本 '+(known?yuan(cost):'待核算'):'',
+   f.profit&&paid?(known?((net>=cost?'盈利 ':'亏损 ')+yuan(Math.abs(net-cost))):'利润待核算'):'',
+   paid&&gross===0?'零元售出仍算销售；若是赠品，请使用赠品仓。':''].filter(Boolean).join(' · ');
+ }
+ live();
  let reviewed=null;
  function sync(){
   inputs.disabled=working||!!pending;
-  preview.disabled=working||!!pending;
+  preview.disabled=working||!!pending||!cards.some(c=>c.available);
   save.hidden=!reviewed&&!pending;
   save.disabled=working;
   save.textContent=pending?'核查结果 / 安全重试':'确认售出';
  }
+ if(!cards.some(c=>c.available))status.textContent='本组没有可售数量，自留不参与销售。';
  if(pending)status.textContent='原订单结果待确认，订单内容已保留。';
  sync();
- inputs.oninput=()=>{reviewed=null;status.textContent='';sync()};
+ inputs.oninput=()=>{live();reviewed=null;status.textContent='';sync()};
  async function saleRequest(path,body){
   const trace=crypto.randomUUID();let response,payload;
   try{response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':trace},body:JSON.stringify({...body,expected_account_id:me.id}),signal:AbortSignal.timeout(30000)});
@@ -57,16 +85,20 @@ openSale=function(id){
  preview.onclick=async()=>{
   const form=new FormData($('#form'));
   if(![...inputs.querySelectorAll('input')].every(x=>x.reportValidity()))return;
-  const body={...Object.fromEntries(form),item_id:group.id,request_key:crypto.randomUUID(),
+  const body={...Object.fromEntries(form),gifts:selectedGifts(),item_id:group.id,request_key:crypto.randomUUID(),
    cards:[...inputs.querySelectorAll('[data-summary-sale]')].filter(x=>Number(x.value)>0).map(x=>({id:cards[+x.dataset.summarySale].card.id,qty:x.value}))};
   working=true;reviewed=null;sync();status.textContent='正在核对库存…';
   try{
    const result=await saleRequest('summary-sale/preview',body);
-   reviewed={...body,token:result.token};
-   status.textContent=`售出 ${result.quantity} 张 · 净收入 ${yuan(result.revenue)}`+
-    (financeVisible()?result.costKnown?` · 售出成本 ${yuan(result.cost)}`:' · 部分成本待补':'');
+   reviewed={...body,token:result.token,gift_token:result.gift_token};
+   const gifts=result.gift_lines||[],giftCost=gifts.reduce((n,l)=>n+l.cost,0),giftKnown=gifts.every(l=>l.known);
+   const f=displayFields();
+   if(gifts.length)$('#orderGift').open=false;
+   status.textContent='核对通过 · 售出 '+result.quantity+' 张'+(f.net?' · 净收入 '+yuan(result.revenue):'')+
+    (gifts.length?' · 随单赠品 '+gifts.reduce((n,l)=>n+l.qty,0)+' 张'+(f.gift?' · 支出 '+costText(giftCost,giftKnown):''):'')+
+   (f.after?' · 扣赠后利润 '+(giftKnown&&result.costKnown?yuan(result.revenue-result.cost-giftCost):'待核算'):'');
   }catch(e){status.textContent=e.message}
-  finally{working=false;sync()}
+  finally{working=false;sync();(reviewed?save:status).scrollIntoView({block:'center'})}
  };
  save.onclick=async()=>{
   if(working)return;

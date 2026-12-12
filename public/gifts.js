@@ -1,9 +1,102 @@
+function giftLabel(g){
+ const i=db.items.find(i=>i.id===g.item_id);
+ return [i?.series,window.roleDisplay?.displayRole(i?.ip)||i?.ip,g.member||i?.name].filter(Boolean).join(' · ');
+}
+function giftPicker(root,change){
+ const options=[];
+ for(const group of db.inventory_summaries||[])for(const card of group.cards){
+  const available=card.batches.reduce((n,b)=>n+(b.reserved?0:b.remaining),0);
+  if(available)options.push({group,card,available});
+ }
+ root.innerHTML=`<input type="search" placeholder="搜索系列、CP 或卡面" aria-label="搜索赠品"><div class="p1-picker">${options.map(({group,card,available},n)=>`<div class="p1-choice">
+ <label><input type="checkbox" value="${n}">${esc(group.series)} · ${esc(window.roleDisplay?.displayRole(group.ip)||group.ip)} · ${esc(card.name)}（可售 ${available}）</label>
+ <input type="number" aria-label="赠送数量" min="1" max="${available}" value="1" required disabled></div>`).join('')||'没有可选的可售库存'}</div><small role="status"></small>`;
+ const list=[...root.querySelectorAll('.p1-choice')];
+ const selected=()=>list.filter(row=>row.firstElementChild.firstElementChild.checked).map(row=>{
+  const {group,card}=options[+row.querySelector('input').value];return {item_id:group.id,id:card.id,qty:row.lastElementChild.value};
+ });
+ root.addEventListener('input',e=>{
+  if(e.target.type==='search'){
+   list.forEach((row,n)=>row.hidden=!(row.textContent+' '+options[n].group.ip).toLowerCase().includes(e.target.value.trim().toLowerCase()));
+   return;
+  }
+  if(e.target.type==='checkbox')e.target.closest('.p1-choice').lastElementChild.disabled=!e.target.checked;
+  const picked=selected();root.querySelector('small').textContent='已选 '+picked.length+' 款 · '+picked.reduce((n,g)=>n+Number(g.qty),0)+' 张';
+  change();
+ });
+ return selected;
+}
 function giftPanel(){
- if(!db){toast('库存正在加载，请稍后再打开');return}
- const gifts=db.gifts||[],active=gifts.filter(g=>g.remaining>0),sent=gifts.reduce((n,g)=>n+g.sent,0),cost=gifts.reduce((n,g)=>n+g.sent_cost,0),known=gifts.filter(g=>g.sent).every(g=>g.cost_known!==false),net=db.sales.reduce((n,s)=>n+s.revenue-s.cost,0),salesKnown=db.sales.every(s=>s.cost_known!==false);
- const title=x=>{const i=db.items.find(i=>i.id===x.item_id);return `${i?.series||''} / ${i?.ip||''} / ${x.member||'未拆分'}`};
- accountPanel('赠品仓库',`<p>赠品已从主库存和可售数量中移出，仍单独保留数量与成本。只有实际送出才计入赠送成本，不会把成本清零。</p><p><b>待赠 ${active.reduce((n,g)=>n+g.remaining,0)} 件 · 已赠 ${sent} 件</b></p><p class="finance-only">已赠成本：${known?yuan(cost):'未记录'} · 扣除赠品后的累计利润：${known&&salesKnown?yuan(net-cost):'未计算'}</p><button id="giftTransfer">从主库存移入</button><div class="table-wrap"><table><thead><tr><th>卡款</th><th>待赠</th><th>备注</th><th>操作</th></tr></thead><tbody>${active.map(g=>`<tr><td>${esc(title(g))}</td><td>${g.remaining}</td><td>${esc(g.note)}</td><td><button data-gift-send="${g.id}">登记赠送</button> <button data-gift-return="${g.id}">移回原库存</button></td></tr>`).join('')||'<tr><td colspan="4">赠品仓暂为空</td></tr>'}</tbody></table></div><details><summary>库存变更记录</summary>${(db.gift_events||[]).slice().reverse().map(e=>`<p>${esc(new Date(e.at).toLocaleString('zh-CN'))} · ${{transfer:'移入赠品仓',return:'移回原库存',send:'实际赠送'}[e.action]} · ${esc(title(e))} ×${e.qty}<br>${esc(e.note)}</p>`).join('')||'<p>暂无记录</p>'}</details>`);
- $('#giftTransfer').onclick=()=>giftBulkForm();document.querySelectorAll('[data-gift-send]').forEach(b=>b.onclick=()=>giftForm('send',+b.dataset.giftSend));document.querySelectorAll('[data-gift-return]').forEach(b=>b.onclick=()=>giftForm('return',+b.dataset.giftReturn));
+ if(!db)return;
+ const waiting=sessionStorage.getItem('p1:gift:'+me.id);
+ if(waiting){const {g}=JSON.parse(waiting);return giftBulkForm(g)}
+ const gifts=db.gifts||[],legacy=gifts.filter(g=>!g.kind),loose=gifts.filter(g=>g.kind==='loose'&&g.sent);
+ const summary=rows=>rows.reduce((n,g)=>n+g.sent,0)+' 张'+(displayFields().gift?' · 支出 '+costText(rows.reduce((n,g)=>n+g.sent_cost,0),rows.every(g=>!g.sent||g.cost_known!==false)):'');
+ const table=rows=>rows.map(g=>`<div class="p1-sale-line"><span>${esc(giftLabel(g))} · 批次 #${g.batch_id}</span><span>${summary([g])}</span>
+ ${g.kind==='loose'?`<button data-reverse="${g.id}">更正误转</button>`:'订单 #'+Number(g.order_id)}</div>`).join('');
+ accountPanel('赠品仓库',`<h3>散装赠品 · 累计转入 ${summary(loose)}</h3>
+ <p class="hint">转入时一次计支出，不再逐笔登记赠出。误转可冲销原批次后按正确数量转入。</p>
+ <button class="primary" id="giftTransfer">批量转入散装赠品</button>
+ ${table(loose.slice().reverse())}
+ <details><summary>随单赠品 · ${summary(gifts.filter(g=>g.kind==='order'&&g.sent))}</summary>${table(gifts.filter(g=>g.kind==='order'&&g.sent))}</details>
+ <h3>原有待赠 · ${legacy.reduce((n,g)=>n+g.remaining,0)} 张</h3>
+ <p>此类仅在登记赠送时记支出。已赠 ${summary(legacy)}</p>
+ ${legacy.filter(g=>g.remaining).map(g=>`<div class="p1-sale-line"><span>${esc(giftLabel(g))} × ${g.remaining} · ${esc(g.note)}</span><button data-gift-send="${g.id}">登记赠送</button><button data-gift-return="${g.id}">移回原库存</button></div>`).join('')}
+ <details><summary>赠品变更记录</summary>${[...(db.gift_events||[])].reverse().map(e=>`<p>${esc(new Date(e.at).toLocaleString('zh-CN'))} · ${e.kind?(e.action==='return'?'冲销':e.kind==='order'?'随单':'散装转入'):{transfer:'移入待赠',return:'退回',send:'登记赠送'}[e.action]} · ${esc(giftLabel(e))} × ${e.qty} · ${esc(e.note)}</p>`).join('')}</details>`);
+ $('#giftTransfer').onclick=()=>giftBulkForm();
+ accountDialog.querySelectorAll('[data-reverse]').forEach(b=>b.onclick=()=>giftBulkForm(loose.find(g=>g.id===+b.dataset.reverse)));
+ accountDialog.querySelectorAll('[data-gift-send]').forEach(b=>b.onclick=()=>giftForm('send',+b.dataset.giftSend));
+ accountDialog.querySelectorAll('[data-gift-return]').forEach(b=>b.onclick=()=>giftForm('return',+b.dataset.giftReturn));
+}
+function giftBulkForm(g){
+ accountPanel(g?'冲销误转':'批量转入散装赠品',`<fieldset id="giftFields"><div id="giftPick"></div><label>原因 <em class="op-required">*</em><input id="giftNote" required maxlength="1000"></label></fieldset>
+ <p id="giftImpact" role="status"></p><button id="giftBack">返回</button> <button class="primary" id="giftReview">预览</button>`);
+ const btn=$('#giftReview'),fields=$('#giftFields'),info=$('#giftImpact');
+ const key='p1:gift:'+me.id;
+ let plan,pending=false;
+ function reset(){plan=null;info.textContent='';btn.textContent='预览'}
+ const selected=g?null:giftPicker($('#giftPick'),reset);
+ if(g)$('#giftPick').textContent=giftLabel(g);
+ $('#giftNote').oninput=reset;
+ const stored=sessionStorage.getItem(key);
+ if(stored){
+  const data=JSON.parse(stored);plan=data.plan;pending=true;
+  fields.disabled=true;$('#giftNote').value=plan.note;
+  info.textContent=data.preview+'\n结果待确认，请先核查原请求。';
+  btn.textContent='核查并安全重试';
+ }
+ $('#giftBack').onclick=()=>pending?accountDialog.close():giftPanel();
+ btn.onclick=async()=>{
+  const note=$('#giftNote').value.trim();
+  if(!note||![...fields.querySelectorAll('input')].every(x=>x.reportValidity())){$('#accountError').textContent='请核对数量和原因';return}
+  btn.disabled=true;fields.disabled=true;$('#accountError').textContent='';
+  try{
+   if(!plan){
+    const r={request_key:crypto.randomUUID(),note,expected_account_id:me.id};
+    if(g){
+     plan={...r,id:g.id,qty:g.sent,cost:g.sent_cost,known:g.cost_known};
+     info.textContent='批次 #'+g.batch_id+' 恢复 '+g.sent+' 张，冲销支出 '+costText(g.sent_cost,g.cost_known);
+    }else{
+     r.gifts=selected();
+     const p=await accountRequest('gift-expense/preview',r);
+     info.textContent=p.lines.map(l=>giftLabel(l)+' · 批次 #'+l.id+' −'+l.qty+' 张 · '+costText(l.cost,l.known)).join('\n')+'\n本次支出 '+costText(p.lines.reduce((n,l)=>n+l.cost,0),p.lines.every(l=>l.known));
+     plan={...r,gift_token:p.token};
+    }
+    btn.textContent=g?'确认冲销':'确认转入';return;
+   }
+   btn.textContent='正在核查…';
+   if(pending)await load();
+   if(!db.gift_events?.some(e=>e.key===plan.request_key)){
+    sessionStorage.setItem(key,JSON.stringify({plan,g,preview:info.textContent}));pending=true;
+    const res=await fetch('/api/'+(g?'reverse-loose':'gift-expense'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(plan),signal:AbortSignal.timeout(30000)});
+    const payload=await res.json();
+    if(!res.ok&&res.status===400){sessionStorage.removeItem(key);pending=false;reset();throw Error(payload.error)}
+    if(!payload.ok)throw Error();
+   }
+   await load();sessionStorage.removeItem(key);giftPanel();toast(g?'已冲销，原批次已恢复':'已转入并记录支出');
+  }catch(err){$('#accountError').textContent=pending?'结果待确认，请核查原请求。':err instanceof SyntaxError?'响应异常，请重新预览':err.message;if(pending)btn.textContent='核查并安全重试'}
+  finally{btn.disabled=false;fields.disabled=pending}
+ };
 }
 function giftForm(action,id){
  const rows=action==='transfer'?db.batches.filter(b=>b.remaining>0):(db.gifts||[]).filter(g=>g.id===id&&g.remaining>0);if(!rows.length){toast('没有可转移的库存');return}
@@ -12,17 +105,3 @@ function giftForm(action,id){
  $('#giftBack').onclick=giftPanel;const key=crypto.randomUUID();$('#giftForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const data=Object.fromEntries(new FormData(e.target));await accountRequest('gift-move',{...data,action,request_key:key});await load();giftPanel();toast('赠品变更已保存')}catch(err){$('#accountError').textContent=err.message;b.disabled=false}};
 }
 const giftButton=document.createElement('button');giftButton.textContent='赠品仓库';giftButton.onclick=giftPanel;document.querySelector('nav').append(giftButton);
-function giftBulkForm(){
- const batches=db.batches.filter(b=>b.remaining>0),items=db.items.filter(i=>batches.some(b=>b.item_id===i.id)),cart=new Map();
- if(!items.length){toast('没有可移入的库存');return}
- accountPanel('批量移入赠品仓',`<div class="grid"><label>一级分类<select id="giftCategory"></select></label><label>二级分类 / 系列<select id="giftSeries"></select></label><label>产品 / 角色<select id="giftProduct"></select></label><label>成员 / 卡面<select id="giftMember"></select></label><label>来源批次<select id="giftBatch"></select></label><label>数量<input id="giftQty" type="number" min="1" step="1" value="1"></label></div><button id="giftCartAdd">添加到清单</button><h3>待移入清单</h3><div id="giftCart"></div><label>本次备注<textarea id="giftNote" maxlength="1000">移入赠品仓，待赠送</textarea></label><p>可跨分类添加多个产品，最后一次保存；未保存前不会改变库存。</p><button id="giftBulkSave" class="primary" disabled>保存全部</button> <button id="giftBulkBack">返回</button>`);
- const opts=(sel,values)=>{$(sel).innerHTML=values.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')};
- const batch=()=>{const rows=batches.filter(b=>b.item_id===+$('#giftProduct').value&&b.member===$('#giftMember').value);opts('#giftBatch',rows.map(b=>[b.id,`${b.reserved?'自留':'可售'} · ${b.date} · 剩余 ${b.remaining} 件 · 批次 ${b.id}`]));$('#giftQty').value=1};
- const member=()=>{opts('#giftMember',[...new Set(batches.filter(b=>b.item_id===+$('#giftProduct').value).map(b=>b.member))].map(m=>[m,m||'未拆分']));batch()};
- const product=()=>{opts('#giftProduct',items.filter(i=>i.category===$('#giftCategory').value&&i.series===$('#giftSeries').value).map(i=>[i.id,i.ip||i.name]));member()};
- const series=()=>{opts('#giftSeries',[...new Set(items.filter(i=>i.category===$('#giftCategory').value).map(i=>i.series))].sort(seriesNewestFirst).map(s=>[s,s]));product()};
- opts('#giftCategory',[...new Set(items.map(i=>i.category))].map(c=>[c,c]));series();$('#giftCategory').onchange=series;$('#giftSeries').onchange=product;$('#giftProduct').onchange=member;$('#giftMember').onchange=batch;
- const draw=()=>{$('#giftCart').innerHTML=[...cart.values()].map(x=>{const b=batches.find(b=>b.id===x.id),i=items.find(i=>i.id===b.item_id);return `<p>${esc(i.series)} · ${esc(i.ip)} · ${esc(b.member||'未拆分')} × ${x.qty} <button data-gift-remove="${x.id}">移除</button></p>`}).join('')||'<p>尚未添加</p>';$('#giftBulkSave').disabled=!cart.size;$('#giftBulkSave').textContent=`保存全部（${[...cart.values()].reduce((n,x)=>n+x.qty,0)} 件）`;document.querySelectorAll('[data-gift-remove]').forEach(b=>b.onclick=()=>{cart.delete(+b.dataset.giftRemove);draw()})};draw();
- $('#giftCartAdd').onclick=()=>{const id=+$('#giftBatch').value,b=batches.find(b=>b.id===id),qty=+$('#giftQty').value+(cart.get(id)?.qty||0);if(!b||!Number.isSafeInteger(qty)||+$('#giftQty').value<1||qty>b.remaining){$('#accountError').textContent='数量须为正整数，且清单累计不能超过该批次库存';return}cart.set(id,{id,qty});$('#accountError').textContent='';draw()};
- $('#giftBulkBack').onclick=giftPanel;const key=crypto.randomUUID();$('#giftBulkSave').onclick=async()=>{const b=$('#giftBulkSave');b.disabled=true;try{await accountRequest('gift-bulk',{rows:[...cart.values()],note:$('#giftNote').value,request_key:key});await load();giftPanel();toast('全部赠品已移入')}catch(e){$('#accountError').textContent=e.message;b.disabled=false}};
-}

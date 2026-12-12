@@ -2,9 +2,9 @@
 function financeVisible(){return db?.preferences?.showFinance===true}
 function costText(amount,known=true){return known?yuan(amount):'待补'}
 function profitText(s){return s.cost_known===false?'待核算（成本待补）':yuan(s.revenue-s.cost)}
-function stockCost(i){const m=metrics(i),known=m.b.filter(b=>b.remaining>0&&b.cost_known!==false).reduce((n,b)=>n+b.remaining_cost,0),pending=m.b.some(b=>b.remaining>0&&!b.deletion&&b.cost_known===false);return pending?`${yuan(known)}<small>已记录 · 部分成本待补</small><small>平均单张成本待核算</small>`:`${yuan(m.cost)}<small>平均 ${yuan(m.left?m.cost/m.left:0)}/张</small>`}
+function stockCost(i){return financialStockCost(i)}
 function downloadFile(name,content,type='text/csv;charset=utf-8'){let a=document.createElement('a'),url=URL.createObjectURL(new Blob([content],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}
-function saveViewSettings(){accountPanel('录入与显示设置',`<form id="viewSettings"><label>默认录入方式<select name="entryMode"><option value="simple">简易录入 · 名称和数量即可</option><option value="detailed">详细录入 · 固定分类和成员数量</option></select></label><label class="check-line"><input type="checkbox" name="showFinance" ${financeVisible()?'checked':''}>显示成本与利润</label><p class="hint">关闭后，页面和普通 CSV 隐藏成本与利润。完整备份仍包含所有数据。未记录成本的物品不会计算利润。</p><button class="primary">保存设置</button></form>`);let f=$('#viewSettings');f.elements.entryMode.value=db.preferences?.entryMode||'detailed';f.onsubmit=async e=>{e.preventDefault();try{await post('/api/preferences',{entryMode:f.elements.entryMode.value,showFinance:f.elements.showFinance.checked});accountDialog.close();await load();toast('设置已保存，仅影响你的账号')}catch(err){$('#accountError').textContent=err.message}}}
+function saveViewSettings(){stockSettings()}
 const settingsButton=document.createElement('button');settingsButton.textContent='录入与显示设置';settingsButton.onclick=saveViewSettings;document.querySelector('nav').append(settingsButton);
 const originalIntake=openIntake;
 openIntake=function(id,forceDetailed=false){if(id||forceDetailed||db.preferences?.entryMode==='detailed'||!db.preferences){originalIntake(id);if(!id)$('#fields').insertAdjacentHTML('afterbegin','<button type="button" id="switchSimple">切换简易录入</button>');if($('#switchSimple'))$('#switchSimple').onclick=()=>{$('#modal').close();simpleIntake()};return}simpleIntake()};
@@ -35,7 +35,80 @@ const originalProfitText=profitText;profitText=function(s){return originalProfit
 function bulkSalesPanel(){accountPanel('批量补填估算销售金额',`<p>只修改已有销售记录，不再扣库存。按售出件数分摊总售价和总邮费；原金额保存在订单修改记录中。</p>${chooseSeriesForm()}<div id="bulkSalesRows"></div><label>所选订单估算总售价（含邮费）<input id="bulkGross" type="number" min="0" step="0.01"></label><label>所选订单总邮费<input id="bulkShipping" type="number" min="0" step="0.01" value="0"></label><button id="salesPreview">预览修改</button><p id="salesSummary"></p><button id="salesSave" disabled>确认修改所选订单金额</button>`);let pending=null;const clear=()=>{pending=null;$('#salesSave').disabled=true;$('#salesSummary').textContent=''};const draw=()=>{clear();let [category,series]=JSON.parse($('#financeSeries').value),ids=db.items.filter(i=>i.category===category&&i.series===series).map(i=>i.id),lines=db.sales.filter(x=>ids.includes(x.item_id)),keys=[...new Set(lines.map(x=>x.order_id?'o'+x.order_id:'s'+x.id))];$('#bulkSalesRows').innerHTML=keys.map(k=>{let all=db.sales.filter(x=>(x.order_id?'o'+x.order_id:'s'+x.id)===k);return `<label class="check-line"><input type="checkbox" data-sale-ids="${all.map(x=>x.id).join(',')}">${esc(k)} · ${all.reduce((n,x)=>n+x.qty,0)} 件 · 原净收入 ${yuan(all.reduce((n,x)=>n+x.revenue,0))}${all.some(x=>!ids.includes(x.item_id))?'（含其他系列，整单修改）':''}</label>`}).join('')||'<p>这个系列还没有售出记录。</p>';$('#bulkSalesRows').onchange=clear};$('#financeSeries').onchange=draw;$('#bulkGross').oninput=$('#bulkShipping').oninput=clear;$('#salesPreview').onclick=async()=>{try{clear();let ids=[...$('#bulkSalesRows').querySelectorAll('input:checked')].flatMap(x=>x.dataset.saleIds.split(',').map(Number)),r={ids,gross:$('#bulkGross').value,shipping:$('#bulkShipping').value},p=await accountRequest('bulk-sales/preview',r);pending={...r,token:p.token};$('#salesSummary').textContent=`将修改 ${p.qty} 件已售物品：总售价 ${yuan(p.gross)} − 邮费 ${yuan(p.shipping)} = 净收入 ${yuan(p.gross-p.shipping)}。不增加销售数量、不扣库存。`;$('#salesSave').disabled=false}catch(e){$('#accountError').textContent=e.message}};$('#salesSave').onclick=async()=>{if(!pending)return;$('#salesSave').disabled=true;try{await accountRequest('bulk-sales',pending);await load();accountDialog.close();toast('估算销售金额已保存')}catch(e){$('#accountError').textContent=e.message;pending=null}};draw()}
 let bulkSalesButton=document.createElement('button');bulkSalesButton.textContent='批量补销售金额';bulkSalesButton.onclick=bulkSalesPanel;document.querySelector('.actions').append(bulkSalesButton);
 const costProfitText=profitText;profitText=function(s){return costProfitText(s)+(s.revenue_estimated?'（估算售价）':'')};
-function newBulkSalePanel(){const request_key=crypto.randomUUID();let pending=null;accountPanel('批量登记新销售',`<p>选择多个款式及成员，统一填写订单实付与邮费。净收入按售出件数平分，自留不参与售卖。</p><label>筛选卡片<input id="newSaleSearch" placeholder="系列、角色或成员"></label><div id="newSaleRows" style="max-height:320px;overflow:auto"></div><label>买家实付总额（含邮费）<input id="newSaleGross" type="number" min="0" step="0.01"></label><label>本单总邮费<input id="newSaleShipping" type="number" min="0" step="0.01" value="0"></label><label>售出日期<input id="newSaleDate" type="date" value="${today()}"></label><label class="check-line"><input id="newSaleEstimated" type="checkbox">金额为估算</label><button id="newSalePreview">检查并预览</button><div id="newSaleSummary"></div><button id="newSaleSave" disabled>确认登记并扣库存</button>`);let entries=[];for(let item of db.items){let members=JSON.parse(item.members||'[]');for(let member of members.length?members:['']){let available=db.batches.filter(b=>b.item_id===item.id&&b.member===member&&!b.reserved).reduce((n,b)=>n+b.remaining,0);if(available)entries.push({item_id:item.id,member,available,label:item.series+' / '+item.ip+' / '+(member||item.name)})}}$('#newSaleRows').innerHTML=entries.map((x,n)=>`<label data-sale-row style="display:flex;gap:8px;align-items:center;padding:6px 0"><span style="flex:1">${esc(x.label)} · 可售 ${x.available}</span><input data-sale-entry="${n}" aria-label="${esc(x.label)} 数量" type="number" min="0" max="${x.available}" step="1" value="0" style="width:85px"></label>`).join('')||'<p>没有可售库存。</p>';const clear=()=>{pending=null;$('#newSaleSave').disabled=true;$('#newSaleSummary').innerHTML=''};$('#newSaleRows').oninput=clear;for(let id of ['newSaleGross','newSaleShipping','newSaleDate','newSaleEstimated'])$('#'+id).oninput=clear;$('#newSaleSearch').oninput=()=>{$('#newSaleRows').querySelectorAll('[data-sale-row]').forEach(el=>el.style.display=el.textContent.toLowerCase().includes($('#newSaleSearch').value.toLowerCase())?'flex':'none')};$('#newSalePreview').onclick=async()=>{try{clear();const rows=[...$('#newSaleRows').querySelectorAll('input')].filter(x=>x.value!==''&&x.value!=='0').map(x=>({item_id:entries[+x.dataset.saleEntry].item_id,member:entries[+x.dataset.saleEntry].member,qty:x.value})),r={rows,gross:$('#newSaleGross').value,shipping:$('#newSaleShipping').value,date:$('#newSaleDate').value,estimated:$('#newSaleEstimated').checked,request_key},p=await accountRequest('bulk-sale-new/preview',r);pending={...r,token:p.token};$('#newSaleSummary').innerHTML=`<p><b>共 ${p.lines.reduce((n,x)=>n+x.qty,0)} 件，净收入 ${yuan(p.gross-p.shipping)}</b></p>${p.lines.map(x=>`<p>${esc(db.items.find(i=>i.id===x.item_id)?.name)} / ${esc(x.member)}：${x.qty} 件，分摊净收入 ${yuan(x.revenue)}</p>`).join('')}`;$('#newSaleSave').disabled=false}catch(e){$('#accountError').textContent=e.message}};$('#newSaleSave').onclick=async()=>{if(!pending)return;$('#newSaleSave').disabled=true;try{await accountRequest('bulk-sale-new',pending);await load();accountDialog.close();toast('新订单已登记')}catch(e){$('#accountError').textContent=e.message;$('#newSaleSave').disabled=false}}}
+function newBulkSalePanel(){
+ const key='p1:bulk-sale:'+me.id;
+ let plan,attempt=0,busy=false;
+ const entries=db.items.flatMap(i=>{
+  const names=new Set(db.batches.filter(b=>b.item_id===i.id&&!b.deletion).map(b=>b.member));
+  return [...names].map(member=>{
+   const bs=db.batches.filter(b=>b.item_id===i.id&&b.member===member&&!b.reserved&&!b.deletion&&b.remaining).sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id);
+   return {item_id:i.id,member,label:[i.series,i.ip,member||i.name].join(' / '),bs,available:bs.reduce((n,b)=>n+b.remaining,0)};
+  }).filter(e=>e.available);
+ });
+ accountPanel('批量登记新销售',`<fieldset id="giftFields"><label>筛选卡片<input id="newSaleSearch" type="search" placeholder="系列、角色或成员"></label>
+ <div id="newSaleRows" class="p1-picker">${entries.map((e,n)=>`<label class="p1-choice"><span>${esc(e.label)} · 可售 ${e.available}</span><input type="number" data-sale-entry="${n}" min="0" max="${e.available}" value="0"></label>`).join('')||'没有可售库存'}</div>
+ <label>实付（含邮费） *<input id="newSaleGross" type="number" min="0" step=".01" required></label>
+ <label>承担邮费<input id="newSaleShipping" type="number" min="0" step=".01" value="0"></label>
+ <label>售出日期 *<input id="newSaleDate" type="date" required value="${today()}"></label>
+ <label class="check-line"><input id="newSaleEstimated" type="checkbox">金额为估算</label>
+ <details><summary>＋ 随单赠品</summary><div id="bulkGifts"></div></details></fieldset>
+ <p id="newSaleSummary" aria-live="polite"></p><button id="newSalePreview">检查并预览</button> <button class="primary" id="newSaleSave" disabled>确认登记并扣库存</button>`);
+ const area=$('#giftFields'),review=$('#newSalePreview'),save=$('#newSaleSave'),info=$('#newSaleSummary'),gifts=giftPicker($('#bulkGifts'),()=>{});
+ const read=()=>({rows:[...area.querySelectorAll('[data-sale-entry]')].filter(el=>+el.value>0).map(el=>{
+  const {item_id,member}=entries[el.dataset.saleEntry];return {item_id,member,qty:el.value};
+ }),gross:$('#newSaleGross').value,shipping:$('#newSaleShipping').value,date:$('#newSaleDate').value,estimated:$('#newSaleEstimated').checked,gifts:gifts(),expected_account_id:me.id});
+ const f=displayFields();
+ function totals(r){
+  const net=Math.round(+r.gross*100)-Math.round(+r.shipping*100);
+  let cost=0,known=true;
+  for(const x of r.rows){
+   let qty=+x.qty;if(!Number.isSafeInteger(qty))return '数量必须为整数';
+   for(const b of entries.find(e=>e.item_id===x.item_id&&e.member===x.member).bs){
+    if(!qty||b.date>r.date)break;
+    const q=Math.min(b.remaining,qty);
+    cost+=Number((BigInt(b.remaining_cost)*BigInt(q)+BigInt(Math.floor(b.remaining/2)))/BigInt(b.remaining));qty-=q;
+    if(b.cost_known===false)known=false;
+   }
+   if(qty)return '售出日期前可售库存不足';
+  }
+  return ['实付 '+(r.gross?yuan(+r.gross*100):'待填'),'邮费 '+yuan(+r.shipping*100),f.net&&r.gross?'净收 '+yuan(net):'',f.profit?'售出成本 '+costText(cost,known):'',f.profit&&r.gross?(known?(net>=cost?'盈利 ':'亏损 ')+yuan(Math.abs(net-cost)):'利润待核算'):'',r.gross&&+r.gross===0?'零元亦计销售，赠品请使用赠品仓':''].filter(Boolean).join(' · ');
+ }
+ $('#newSaleSearch').oninput=e=>area.querySelectorAll('#newSaleRows label').forEach(el=>el.hidden=!el.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+ area.oninput=()=>{attempt++;plan=null;save.disabled=true;info.textContent=totals(read())};
+ review.onclick=async()=>{
+  if(busy||![...area.querySelectorAll('input')].every(x=>x.reportValidity()))return;
+  const v=++attempt,r={...read(),request_key:crypto.randomUUID()};
+  save.disabled=true;review.disabled=true;
+  try{
+   const p=await accountRequest('bulk-sale-new/preview',r);
+   if(v!==attempt)return;
+   const gift=p.gift_lines||[],expense=gift.reduce((n,l)=>n+l.cost,0);
+   plan={...r,token:p.token,gift_token:p.gift_token};
+   info.textContent=totals(r)+(gift.length?'\n随单赠品 '+gift.reduce((n,g)=>n+g.qty,0)+' 张'+(f.gift?' · 支出 '+costText(expense,gift.every(l=>l.known)):''):'')+'\n'+p.lines.map(l=>entries.find(e=>e.item_id===l.item_id&&e.member===l.member).label+' × '+l.qty+(f.net?' · 净收 '+yuan(l.revenue):'')).join('\n');
+   save.disabled=false;area.querySelector('details').open=false;save.scrollIntoView({block:'center'});
+  }catch(e){info.textContent=e instanceof SyntaxError?'响应异常，请重新预览':e.message}
+  finally{review.disabled=false}
+ };
+ function pending(){
+  review.disabled=area.disabled=true;save.disabled=false;save.textContent='核查结果 / 安全重试';info.textContent='订单结果待确认，已保留原订单。';
+ }
+ if(sessionStorage.getItem(key)){plan=JSON.parse(sessionStorage.getItem(key));pending()}
+ save.onclick=async()=>{
+  if(!plan||busy)return;
+  busy=area.disabled=save.disabled=review.disabled=true;
+  try{
+   if(sessionStorage.getItem(key))await load();
+   sessionStorage.setItem(key,JSON.stringify(plan));
+   if(!db.summary_sale_requests?.includes(plan.request_key)&&!db.orders.some(o=>o.request_key===plan.request_key)){
+    const res=await fetch('/api/bulk-sale-new',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(plan),signal:AbortSignal.timeout(30000)});
+    const data=await res.json();
+    if(res.status===400){sessionStorage.removeItem(key);area.disabled=review.disabled=false;info.textContent=data.error;plan=null;return}
+    if(!data.ok)throw Error();
+   }
+   await load();sessionStorage.removeItem(key);accountDialog.close();toast('新订单已登记');
+  }catch{pending()}finally{busy=false}
+ };
+}
 let newBulkSaleButton=document.createElement('button');newBulkSaleButton.textContent='批量登记新销售';newBulkSaleButton.onclick=newBulkSalePanel;document.querySelector('.actions').append(newBulkSaleButton);
 
 function libraryImportPanel(){accountPanel('导入共享卡图包',`<p>仅导入卡图、分类和成员信息，不增加或覆盖任何个人库存。相同系列、角色的图片会更新，已有隐藏款会保留。</p><label>卡图包文件<input id="libraryPackage" type="file" accept=".json,application/json"></label><p id="libraryPackageSummary"></p><button id="libraryPackageSave" disabled>确认加入共享图库</button>`);let pack=null;$('#libraryPackage').onchange=async()=>{try{pack=JSON.parse(await $('#libraryPackage').files[0].text());if(pack.format!=='merch-shared-library-v1'||!Array.isArray(pack.groups)||!pack.groups.length)throw Error('请使用共享卡图包');$('#libraryPackageSummary').textContent=`共 ${pack.groups.length} 组，${pack.groups.reduce((n,g)=>n+Object.keys(JSON.parse(g.member_images)).length,0)} 张卡面`;$('#libraryPackageSave').disabled=false}catch(e){pack=null;$('#libraryPackageSave').disabled=true;$('#accountError').textContent=e.message}};$('#libraryPackageSave').onclick=async()=>{if(!pack)return;const b=$('#libraryPackageSave');b.disabled=true;$('#libraryPackage').disabled=true;try{for(let n=0;n<pack.groups.length;n+=10){b.textContent=`正在导入 ${Math.min(n+10,pack.groups.length)} / ${pack.groups.length} 组`;await accountRequest('library/import',{groups:pack.groups.slice(n,n+10)})}await libraryPanel();toast('共享卡图已全部导入')}catch(e){$('#accountError').textContent=e.message+'；可重新导入，不会增加库存';b.disabled=false;$('#libraryPackage').disabled=false;b.textContent='重试导入'}}}
