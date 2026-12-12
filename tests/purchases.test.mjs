@@ -1,0 +1,23 @@
+import {emptyState} from '../src/accounts.mjs';import {mutate} from '../src/inventory.mjs';import {publicAsset,applyAsset} from '../src/library.mjs';import {planPurchase,purchaseHistory,purchaseResult} from '../src/purchases.mjs';import {validateBackup} from '../src/backup.mjs'; import test from 'node:test';import assert from 'node:assert/strict';
+const assets=['dt','jm','sf'].map((ip,i)=>{const id='demo-'+ip,payload=JSON.stringify({category:'小卡',series:'2026.11 模拟快闪',ip,members:JSON.stringify([['dew','tee','隐藏'],['junior','mark','隐藏'],['save','franc','隐藏']][i]),member_images:'{}',image:''});return publicAsset({id,payload,active:1})});
+
+function sample(){const s=emptyState();s.preferences.showFinance=true;s.preferences.entryMode='detailed';const row=(i,qty,c)=>applyAsset({date:'2026-11-02',purchase_source:'模拟车次 01',note:'隔离样本',member_quantities:Object.fromEntries(JSON.parse(assets[i].members).map((n,j)=>[n,qty[j]])),cost_mode:'total',total_cost:c},assets[i]);
+mutate(s,'intake',{request_key:'preview-purchase-0001',source:'pool',rows:[row(0,[10,3,1],'100'),row(1,[2,3,0],'30')]});mutate(s,'intake',{request_key:'preview-purchase-0002',source:'pool',rows:[row(0,[4,1,0],'60'),row(2,[2,0,1],'')]});
+mutate(s,'sell',{item_id:1,member:'dew',qty:2,price:'30',date:'2026-12-01'});mutate(s,'gift-move',{id:1,action:'transfer',qty:1,note:'模拟赠品',request_key:crypto.randomUUID()});
+return s}
+function edit(s,i=1){const {receipt,rows}=purchaseHistory(s)[i];return {purchase:receipt.request_key,request_key:crypto.randomUUID(),reason:'核对凭证',action:'edit',mode:'unit',rows:rows.map(({batch_id,qty})=>({batch_id,qty}))}}
+test('按采购重新均摊至分，部分售出及转赠守恒，其他同日采购和原始凭证不动',()=>{
+ const s=sample(),origin=structuredClone(s),r={...edit(s),mode:'total',total:'190.01'};
+ const {state:n,change:c}=planPurchase(s,r);assert.deepEqual(s,origin);assert.deepEqual(n.intake_receipts,s.intake_receipts);assert.deepEqual(n.batches.slice(5),s.batches.slice(5));assert.equal(purchaseHistory(n)[1].rows.reduce((sum,l)=>sum+l.total_cost,0),19001);
+ assert.equal(n.batches.slice(0,5).reduce((sum,b)=>sum+b.remaining_cost,0)+n.sales[0].cost+n.gifts[0].remaining_cost,19001);assert.equal(c.orders.length,1);assert.equal(c.gifts.length,1);assert.equal(n.sales[0].revenue,s.sales[0].revenue);assert.equal(n.sales[0].date,s.sales[0].date);assert.deepEqual(purchaseResult(n,r.request_key),c);assert.equal(planPurchase(n,r).state,n);assert.deepEqual(validateBackup(n).purchase_changes,n.purchase_changes);
+});
+test('手填单价只改指定行，区分零与待补，不重新舍入其余行',()=>{const s=sample(),r=edit(s,0);r.rows[2].unit='0';const n=planPurchase(s,r).state;assert.equal(n.batches[7].cost_known,true);assert.equal(n.batches[8].cost_known,false);assert.deepEqual(n.batches.slice(0,7),s.batches.slice(0,7));});
+test('漏录补行、移除误录及撤销保留编号，重复请求不复活',()=>{const s=sample(),r=edit(s,0);r.rows.pop();r.rows.push({shared_id:'demo-jm',member:'隐藏',qty:2,unit:'1.24'});const n=planPurchase(s,r,assets).state;assert.equal(n.batches.at(-1).total_cost,248);assert.equal(purchaseHistory(n)[0].rows.length,4);assert.ok(n.batches[8].deletion);const a=planPurchase(n,{...edit(n,0),action:'revoke'}).state;assert.ok(purchaseHistory(a)[0].closed);assert.equal(a.batches.length,10);assert.equal(planPurchase(a,r).state,a);assert.deepEqual(a.batches.slice(0,5),s.batches.slice(0,5));});
+test('关联销售和赠品禁止撤销或减至已消耗以下；不按名称猜测旧凭证',()=>{const s=sample(),r=edit(s),old=structuredClone(s);assert.throws(()=>planPurchase(s,{...r,action:'revoke'}),/关联/);r.rows[0].qty=2;assert.throws(()=>planPurchase(s,r),/dew/);assert.deepEqual(s,old);delete s.batches[0].intake_request_key;assert.equal(purchaseHistory(s)[1].exact,false);assert.throws(()=>planPurchase(s,r),/关联不完整/);});
+
+test('自留不改变成本，重新均摊跟随实际自留，盘盈可单独补录单价',()=>{
+ const s=sample();function adjust(kind,available){const rows=['dew','tee','隐藏'].flatMap((member,i)=>[false,true].map(reserved=>({member,reserved,qty:reserved?[2,0,0][i]:[available,4,1][i],gain_unit:i||reserved?'':'12.34'})));mutate(s,'adjust-group',{operations:[{item_id:1,kind,reason:'调整库存',request_key:crypto.randomUUID(),rows,token:JSON.stringify(s.batches.filter(b=>b.item_id===1).map(b=>[b.id,b.remaining,b.remaining_cost,!!b.reserved]))}]})}
+ const cost=()=>s.batches.filter(b=>b.item_id===1).reduce((v,b)=>v+b.remaining_cost,0);const old=cost();adjust('keep',9);assert.equal(cost(),old);assert.equal(s.batches.at(-1).remaining,2);
+ const n=planPurchase(s,{...edit(s,0),mode:'total',total:'80.01'}).state;assert.equal(n.batches[5].remaining_cost+n.batches.at(-1).remaining_cost,4001);assert.equal(n.batches.at(-1).reserved,true);
+ adjust('stocktake',10);assert.equal(cost(),old+1234);
+});

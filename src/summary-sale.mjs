@@ -1,7 +1,14 @@
-import {inventorySummaries} from './inventory-summary.mjs';
+import {inventorySummaries,sameStyle} from './inventory-summary.mjs';
 
+// Walk the same connected component as the home page, without building every other summary.
+export function saleSources(state,id){
+ const queue=state.items.filter(i=>i.id===Number(id)), seen=new Set(queue.map(i=>i.id));
+ for(const item of queue)for(const other of state.items)if(!seen.has(other.id)&&sameStyle(item,other)){seen.add(other.id);queue.push(other)}
+ return seen;
+}
 export function planSummarySale(state, request, assets) {
- const group = inventorySummaries(state, assets).find(g => g.source_ids.includes(Number(request.item_id)));
+ const ids=saleSources(state,request.item_id);
+ const group = inventorySummaries({...state,items:state.items.filter(i=>ids.has(i.id)),batches:state.batches.filter(b=>ids.has(b.item_id))}, assets).find(g => g.source_ids.includes(Number(request.item_id)));
  if (!group) throw Error('库存汇总不存在');
  if (!Array.isArray(request.cards) || !request.cards.length || request.cards.length > 500)
   throw Error('请选择要售出的卡面');

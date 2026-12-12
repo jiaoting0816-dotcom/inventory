@@ -19,6 +19,8 @@ import { env } from 'cloudflare:workers';
 
 
 import { mutate,previewBulkSale,previewSummarySale } from './inventory.mjs';
+import {purchaseHistory,planPurchase,purchaseResult} from './purchases.mjs';
+import {saleSources} from './summary-sale.mjs';
 import {isOwnerSetup,random,hash,passwordHash,same,credentials,emptyState,ownsImage,accountInfo,rateLimit,sessionAccount,newSession} from './accounts.mjs';
 
 const json=(x:any,status=200,headers:any={})=>Response.json(x,{status,headers:{'Cache-Control':'no-store',...headers}});
@@ -37,6 +39,8 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
  if(path==='text-intake/status'){const key=new URL(req.url).searchParams.get('key')||'';const row=await db().prepare('SELECT status,result FROM text_model_requests WHERE account_id=? AND request_key=?').bind(a.id,key).first();return json(modelFailure(row)||(row?.status==='complete'?{draft:JSON.parse(row.result)}:{pending:!!row,missing:!row}))}
  if(path==='accounts'){if(a.role!=='owner')return json({error:'仅管理员可操作'},403);let rows=await db().prepare('SELECT id,username,display_name,role,status,created_at,last_seen FROM accounts ORDER BY created_at').all();let inv=await db().prepare('SELECT hash,label,created_at,expires,used_by,revoked FROM invites ORDER BY created_at DESC').all();return json({accounts:rows.results.map(accountInfo),invites:inv.results})}
  let state=JSON.parse(a.payload);
+ if(path==='purchases')return json({account:a.id,revision:a.revision,entries:purchaseHistory(state)});
+ if(path==='purchase/status'){const key=new URL(req.url).searchParams.get('key');return json({account:a.id,change:purchaseResult(state,key)||null})}
  if(path==='intake/history')return json(state.intake_receipts||[]);
  if(path==='intake/status'){const key=new URL(req.url).searchParams.get('key')||'';return json({saved:!!state.intake_requests?.includes(key),receipt:receiptFor(state,key)})}
  if(path==='private-pools'){const rows=await db().prepare('SELECT * FROM private_pools WHERE owner_id=? ORDER BY updated_at DESC').bind(a.id).all();return json(rows.results.map(r=>({id:r.id,draft:JSON.parse(r.payload),published:!!r.published_payload,published_card_ids:r.published_payload?JSON.parse(r.published_payload).cards.map(c=>c.id):[],revision:r.revision,updated_at:r.updated_at})))}
@@ -93,6 +97,24 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  }
  if(path==='text-intake/organize'){if(!Array.isArray(body.pool_ids)||!body.pool_ids.length||body.pool_ids.length>5||body.pool_ids.some(x=>typeof x!=='string'))throw Error('请选择1至5个卡池');const all=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const assets=all.filter(x=>body.pool_ids.includes(JSON.stringify([x.category,x.series])));return json(await organizeText({db:d,env,account:a.id,body,assets}))}
  if(path==='text-intake/preview'){const assets=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const preview=validateTextDraft(body.draft,assets,body.text);if(preview.issues.length)return json(preview,400);const state=JSON.parse(a.payload);mutate(state,'intake',{source:'text',rows:preview.rows.map(r=>applyAsset(r,assets.find(a=>a.id===r.shared_id)))});return json(preview)}
+ if(path==='purchase/preview'||path==='purchase/save'){
+  if(body.expected_account_id!==a.id)return json({error:'账号已变化，请重新核对'},409);
+  const {token,...input}=body, fingerprint=await hash(JSON.stringify(input));
+  const state=JSON.parse(a.payload),previous=purchaseResult(state,input.request_key);
+  const replay=(p:any)=>p?.fingerprint===fingerprint?json({change:p,saved:true}):json({error:'请求编号冲突，请重新核对'},409);
+  if(previous)return replay(previous);
+  if(input.revision!==a.revision)return json({error:'其他窗口已更新，请重新载入并核对变动'},409);
+  const ids=new Set(input.rows?.filter((r:any)=>r.batch_id==null).map((r:any)=>r.shared_id));
+  const assets=ids.size?[...(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset),...await ownerPrivateAssets(d,a.id)].filter(x=>ids.has(x.id)):[];
+  const expected=await hash(JSON.stringify([fingerprint,assets]));
+  if(path==='purchase/save'&&token!==expected)return json({error:'预览已变化，请重新核对'},409);
+  const planned=planPurchase(state,input,assets);
+  if(path==='purchase/preview')return json({change:planned.change,token:expected});
+  Object.assign(planned.change,{fingerprint});
+  const saved=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(planned.state),a.id,a.revision).run();
+  if(!saved.meta.changes){const latest=await d.prepare("SELECT payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();const p=latest&&purchaseResult(JSON.parse(latest.payload),input.request_key);return p?replay(p):json({error:'其他窗口已更新，本次未保存，请重新载入核对'},409)}
+  return json({change:planned.change,saved:true});
+ }
  if(path==='adjust-group/preview'){
   const before=JSON.parse(a.payload),after=structuredClone(before);
   mutate(after,'adjust-group',body);
@@ -110,9 +132,11 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  if(path==='delete-batch/preview')return json(previewBatchDeletion(JSON.parse(a.payload),body));
  if(path==='correct-batch/preview')return json(previewBatchCorrection(JSON.parse(a.payload),body));
  if(path==='summary-sale'||path==='summary-sale/preview'){
-  const rows=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results;
-  body._assets=[...rows.map(publicAsset),...await ownerPrivateAssets(d,a.id)];
-  if(path.endsWith('/preview'))return json(previewSummarySale(JSON.parse(a.payload),body));
+  const current=JSON.parse(a.payload),ids=saleSources(current,body.item_id),items=current.items.filter(i=>ids.has(i.id));
+  const values=(key:string)=>JSON.stringify([...new Set(items.map(i=>i[key]).filter(Boolean))]);
+  const rows=(await d.prepare(`SELECT * FROM shared_assets WHERE active=1 AND (id IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.series') IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.pool_id') IN (SELECT value FROM json_each(?)))`).bind(values('shared_id'),values('series'),values('pool_id')).all()).results;
+  body._assets=[...rows.map(publicAsset),...items.some(i=>i.pool_id?.startsWith('private-'))?await ownerPrivateAssets(d,a.id):[]];
+  if(path.endsWith('/preview'))return json(previewSummarySale(current,body));
  }
  if(path==='bulk-sale-new/preview')return json(previewBulkSale(JSON.parse(a.payload),body));
  if(path==='bulk-sales/preview')return json(salesPreview(JSON.parse(a.payload),body));
@@ -135,5 +159,12 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  }
  if(path==='account/import'){let state=validateBackup(body),existing=JSON.parse(a.payload);state.preferences=state.preferences||existing.preferences;if(existing.items.length||existing.sales.length||existing.batches.length)throw Error('仅空仓库可以导入备份，避免覆盖现有记录');const cache=new Map();async function upload(data){if(!data)return '';if(cache.has(data))return cache.get(data);let [header,b64]=data.split(','),key=a.id+'/'+crypto.randomUUID();await imageStore(db()).put(key,Uint8Array.from(atob(b64),(c:any)=>c.charCodeAt(0)),{httpMetadata:{contentType:header.slice(5).split(';')[0]}});let url='/api/media/'+key;cache.set(data,url);return url}for(let item of state.items){item.image=await upload(item.image);let images=JSON.parse(item.member_images||'{}');for(let key of Object.keys(images))images[key]=await upload(images[key]);item.member_images=JSON.stringify(images)}let result=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(state),a.id,a.revision).run();if(!result.meta.changes)throw Error('仓库刚刚有更新，请刷新后再导入');return json({ok:true})}
  for(let row of body.rows||[]){if(row.image){if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.image)||row.image.length>3000000)throw Error('图片格式无效或过大');let [header,data]=row.image.split(','),bytes=Uint8Array.from(atob(data),(c:any)=>c.charCodeAt(0)),key=a.id+'/'+crypto.randomUUID();await imageStore(db()).put(key,bytes,{httpMetadata:{contentType:header.slice(5).split(';')[0]}});row.image='/api/media/'+key}}
- for(let attempt=0;attempt<4;attempt++){let row=await d.prepare("SELECT revision,payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();if(!row)return json({error:'账号已停用'},403);let state=JSON.parse(row.payload);mutate(state,path,body);let result=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(state),a.id,row.revision).run();if(result.meta.changes)return json({ok:true,...(path==='intake'?{receipt:body.request_key?receiptFor(state,body.request_key):state.intake_receipts?.at(-1)}:{})})}return json({error:'其他设备刚更新了库存，请重试'},409)
- }catch(e:any){let message=e.message||'保存失败';if(/UNIQUE constraint/.test(message))message=path.startsWith('link-import/')?'目录存在冲突，请关联已有卡池或核查原请求':path.startsWith('private-pools/')?'该私人卡池已存在，请刷新目录后继续编辑原卡池':'用户名已被使用，请换一个';else if(/D1_|SQLITE|database/i.test(message))return json({error:'保存结果待确认，请核查原请求结果'},503);return json({error:message,...(e.issues?{issues:e.issues}:{})},[403,404,409].includes(e.status)?e.status:400)}}
+ for(let attempt=0;attempt<4;attempt++){let row=attempt===0?a:await d.prepare("SELECT revision,payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();if(!row)return json({error:'账号已停用'},403);let state=JSON.parse(row.payload);mutate(state,path,body);let result=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(state),a.id,row.revision).run();if(result.meta.changes)return json({ok:true,...(path==='intake'?{receipt:body.request_key?receiptFor(state,body.request_key):state.intake_receipts?.at(-1)}:{})})}return json({error:'其他设备刚更新了库存，请重试'},409)
+  }catch(e:any){let message=e.message||'保存失败';
+ if(['summary-sale','summary-sale/preview','purchase/save','purchase/preview'].includes(path)){
+  const id=req.headers.get('x-request-id')||'',trace=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)?id:crypto.randomUUID();
+  const internal=/D1_|SQLITE|database|exceededResources/i.test(message)||e instanceof TypeError||e instanceof SyntaxError||e instanceof RangeError;
+  const reason=message.match(/SQLITE_[A-Z_]+|D1_[A-Z_]+|exceededResources/i)?.[0]||(internal?'internal':e.status===409?'conflict':'validation');
+  console.error(JSON.stringify({stage:path,trace,ray:req.headers.get('cf-ray'),reason}));
+  return json({error:internal?(path.endsWith('preview')?'暂时无法预览，请稍后再试':'保存结果待确认，请核查原请求'):message,trace},internal?503:[403,404,409].includes(e.status)?e.status:400);
+ }if(/UNIQUE constraint/.test(message))message=path.startsWith('link-import/')?'目录存在冲突，请关联已有卡池或核查原请求':path.startsWith('private-pools/')?'该私人卡池已存在，请刷新目录后继续编辑原卡池':'用户名已被使用，请换一个';else if(/D1_|SQLITE|database/i.test(message))return json({error:'保存结果待确认，请核查原请求结果'},503);return json({error:message,...(e.issues?{issues:e.issues}:{})},[403,404,409].includes(e.status)?e.status:400)}}

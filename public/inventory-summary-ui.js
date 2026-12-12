@@ -33,6 +33,8 @@ openSale=function(id){
   <button type="button" id="summarySalePreview">检查并预览</button>
   <button type="button" id="summarySaleSave" hidden>确认售出</button>`,'');
  const inputs=$('#summarySaleInputs'), preview=$('#summarySalePreview'), save=$('#summarySaleSave'), status=$('#summarySaleFeedback');
+ inputs.querySelectorAll('input[required]').forEach(el=>el.insertAdjacentHTML('beforebegin','<span class="op-required"> *</span>'));
+ inputs.querySelector('[name=gross]').insertAdjacentHTML('beforebegin','<small tabindex="0" title="买家实际支付的整单金额，暂不扣除卖家承担的邮费。"> ⓘ</small>');
  let reviewed=null;
  function sync(){
   inputs.disabled=working||!!pending;
@@ -45,10 +47,11 @@ openSale=function(id){
  sync();
  inputs.oninput=()=>{reviewed=null;status.textContent='';sync()};
  async function saleRequest(path,body){
-  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({...body,expected_account_id:me.id}),signal:AbortSignal.timeout(30000)});
-  const payload=await response.json();
-  if(!response.ok)throw Object.assign(Error(payload.error||'请求失败'),{definite:response.status<500&&response.status!==409});
+  const trace=crypto.randomUUID();let response,payload;
+  try{response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':trace},body:JSON.stringify({...body,expected_account_id:me.id}),signal:AbortSignal.timeout(30000)});
+   payload=await response.json();if(!payload||typeof payload!=='object')throw Error();
+  }catch{throw Error('连接中断或响应无效 · 编号 '+(response?.headers.get('cf-ray')||trace))}
+  if(!response.ok)throw Object.assign(Error((payload.error||'请求失败')+' · 编号 '+(payload.trace||trace)),{definite:!!payload.error&&response.status<500&&response.status!==409});
   return payload;
  }
  preview.onclick=async()=>{
@@ -83,7 +86,7 @@ openSale=function(id){
    $('#modal').close();toast('销售订单已登记');
   }catch(e){
    if(e.definite&&!saved){sessionStorage.removeItem(storageKey);pending=null;reviewed=null;status.textContent=e.message}
-   else status.textContent='订单结果待确认，已保留原请求。请核查后重试。';
+   else status.textContent='订单结果待确认，已保留原请求。请核查后重试。'+(e.message?.includes('编号 ')?e.message:'');
   }finally{working=false;sync()}
  };
 };
