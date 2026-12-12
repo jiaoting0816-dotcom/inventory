@@ -94,3 +94,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #28
 .receipt-scroll th{position:sticky;top:0;background:#eef4ec;z-index:1}
 .receipt-actions{border-top:1px solid #dce5db;justify-content:flex-end}
 @media(max-width:600px){#dialog.intake-receipt{width:96vw;max-width:96vw}.receipt-head,.receipt-actions{padding:.6rem}.receipt-scroll{padding:0 .5rem}}
+
+.tile a.pool-edit,.tile a.pool-edit:visited{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;color:#214f3c;background:white;border:1px solid #adbfaf;border-radius:8px;text-decoration:none;font:inherit;font-size:14px;min-height:40px;margin:4px 0;vertical-align:middle}
+.tile a.pool-edit:hover{background:#edf5ed}
+:where(button,a,input,select,summary):focus-visible{outline:3px solid #56876e;outline-offset:2px}

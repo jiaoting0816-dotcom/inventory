@@ -7,7 +7,7 @@ import {modelFailure} from './text-model.mjs';
 import {validateTextDraft} from './text-intake-draft.mjs';
 import {organizeText} from './text-model.mjs';
 import {previewBatchCorrection} from './batch-correction.mjs';
-import {inventorySummaries} from './inventory-summary.mjs';
+import {inventorySummaries,catalogForViewer} from './inventory-summary.mjs';
 import {receiptFor} from './intake-records.mjs';
 import {sameRole,roleIdentity} from './pool-identity.mjs';
 import {financePreview,salesPreview} from './bulk-finance.mjs';
@@ -45,7 +45,7 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
  if(path==='intake/history')return json(state.intake_receipts||[]);
  if(path==='intake/status'){const key=new URL(req.url).searchParams.get('key')||'';return json({saved:!!state.intake_requests?.includes(key),receipt:receiptFor(state,key)})}
  if(path==='private-pools'){const rows=await db().prepare('SELECT * FROM private_pools WHERE owner_id=? ORDER BY updated_at DESC').bind(a.id).all();return json(rows.results.map(r=>({id:r.id,draft:JSON.parse(r.payload),published:!!r.published_payload,published_card_ids:r.published_payload?JSON.parse(r.published_payload).cards.map(c=>c.id):[],revision:r.revision,updated_at:r.updated_at})))}
- if(path==='catalog'){const rows=await db().prepare('SELECT * FROM shared_assets WHERE active=1 ORDER BY created_at,id').all();return json([...rows.results.map(publicAsset),...await ownerPrivateAssets(db(),a.id)])}
+ if(path==='catalog'){const rows=await db().prepare('SELECT * FROM shared_assets WHERE active=1 ORDER BY created_at,id').all();return json(catalogForViewer(state,[...rows.results.map(publicAsset),...await ownerPrivateAssets(db(),a.id)]))}
  if(path.startsWith('private-media/')){const id=path.slice(14),ref=await db().prepare('SELECT media_key FROM private_media WHERE id=? AND owner_id=?').bind(id,a.id).first();if(!ref)return json({error:'未找到图片'},404);const obj=await imageStore(db()).get(ref.media_key);if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
  if(path==='library'){let rows=await db().prepare('SELECT * FROM shared_assets WHERE active=1 ORDER BY created_at,id').all();return json(rows.results.map(publicAsset))}
  if(path.startsWith('library-media/')){let [,id,part]=path.split('/'),row=await db().prepare('SELECT * FROM shared_assets WHERE id=?').bind(id).first();if(!row||(!row.active&&!ownsImage(state,'/api/'+path)))return json({error:'未找到图片'},404);let source=assetImage(row,part);if(!source)return json({error:'未找到图片'},404);let obj=source.startsWith('/api/media/')?await imageStore(db()).get(source.slice(11)):null;if(!obj&&source.startsWith('data:image/')){let[h,b]=source.split(',');obj={body:Uint8Array.from(atob(b),c=>c.charCodeAt(0)),httpMetadata:{contentType:h.slice(5).split(';')[0]}}}if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType,'Cache-Control':'private, max-age=300'}})}

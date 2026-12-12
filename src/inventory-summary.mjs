@@ -5,11 +5,26 @@ const images=i=>JSON.parse(i.member_images||'{}');
 const product=i=>i.ip||i.name;
 export function sameStyle(a,b){
  if((String(a.pool_id||'').startsWith('private-')||String(b.pool_id||'').startsWith('private-'))&&a.pool_id!==b.pool_id)return false;
- if(String(a.pool_id||'').startsWith('private-')&&a.pool_id===b.pool_id&&a.cp_id===b.cp_id)return true;
- if(a.category!==b.category)return false;
+
  if(a.shared_id&&a.shared_id===(b.shared_id||b.id))return true;
  if(a.pool_id&&b.pool_id&&a.cp_id&&b.cp_id)return a.pool_id===b.pool_id&&a.cp_id===b.cp_id;
- return a.series===b.series&&sameRole(product(a),product(b));
+ return a.category===b.category&&a.series===b.series&&sameRole(product(a),product(b));
+}
+// Only stable links qualify for renaming or for the caller's purchase indicator.
+export function linkedAsset(item,a){
+ if(!a||!item)return false;
+ if(item.shared_id===a.id)return true;
+ return !!item.pool_id&&!!item.cp_id&&item.pool_id===a.pool_id&&item.cp_id===a.cp_id;
+}
+export function displayLabels(item,a){
+ const {category,series,ip}=a;
+ const automatic=item.name===(item.series+' · '+item.ip).slice(0,150);
+ return {category,series,ip,name:automatic?(series+' · '+ip).slice(0,150):item.name};
+}
+export function catalogForViewer(state,assets){
+ const purchased=new Set(state.batches.filter(b=>b.qty>0).map(b=>b.item_id));
+ const linked=state.items.filter(i=>purchased.has(i.id));
+ return assets.map(a=>({...a,has_intake:linked.some(i=>linkedAsset(i,a))}));
 }
 // Read-only projection: source IDs, batches, allocations and historical labels never move.
 export function inventorySummaries(state,assets=[],verifiedImages=new Set()){
@@ -41,7 +56,9 @@ export function inventorySummaries(state,assets=[],verifiedImages=new Set()){
   }
   // Empty options belong to the style, never create another homepage row.
   if(!descriptors.size)for(const i of sources)for(const n of names(i))if(!cards.some(c=>c.name===n))cards.push({id:'legacy:'+n,name:n,legacy:true,image:images(i)[n]||'',batches:[]});
-  return {...primary,source_ids:ids,source_names:sources.map(i=>i.name),cards,batches:cards.flatMap(c=>c.batches),pending_count:cards.filter(c=>c.pending).reduce((n,c)=>n+c.batches.reduce((n,b)=>n+b.remaining,0),0),members:JSON.stringify(cards.map(c=>c.name)),member_images:JSON.stringify(Object.fromEntries(cards.map(c=>[c.name,c.image])))};
+  const current=ordered.map(i=>catalog.find(a=>linkedAsset(i,a))).find(Boolean);
+  const labels=current?displayLabels(primary,current):{};
+  return {...primary,...labels,source_ids:ids,source_names:sources.map(i=>i.name),cards,batches:cards.flatMap(c=>c.batches),pending_count:cards.filter(c=>c.pending).reduce((n,c)=>n+c.batches.reduce((n,b)=>n+b.remaining,0),0),members:JSON.stringify(cards.map(c=>c.name)),member_images:JSON.stringify(Object.fromEntries(cards.map(c=>[c.name,c.image])))};
  });
 }
 export function extendStyle(item,asset){

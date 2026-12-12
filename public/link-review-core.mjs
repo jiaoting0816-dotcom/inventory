@@ -14,3 +14,25 @@ export function recordState(p){if(p.phase!=='review')return '处理中';if(p.sav
 // Three-way merge never silently chooses a local value over another window's edit.
 export function mergeDraft(base,local,remote){const result=structuredClone(remote),conflicts=[];for(const k of ['category','name','month','target']){if(!same(base?.[k],local[k])){if(!same(base?.[k],remote[k])&&!same(local[k],remote[k])){conflicts.push({field:k,local:local[k],remote:remote[k]});result[k]=local[k];}else result[k]=local[k]}}
  for(const c of local.cards||[]){const b=base?.cards?.find(x=>x.id===c.id),r=result.cards.find(x=>x.id===c.id);if(!r){conflicts.push({id:c.id,field:'card',local:c,remote:null});continue}for(const k of ['group','member','version','image','target_variant','accept_source_image'])if(!same(b?.[k],c[k])){if(!same(b?.[k],r[k])&&!same(c[k],r[k])){conflicts.push({id:c.id,field:k,local:c[k],remote:r[k]});r[k]=c[k];}else r[k]=c[k]}if(confirmed(c)&&fingerprint(c)===fingerprint(r))confirmCard(r);else if(!same(b?.confirmation,c.confirmation)&&!confirmed(c))invalidate(r);if(!confirmed(r))invalidate(r)}return {draft:result,conflicts}}
+
+// Compare only canonical source identifiers. Never infer a purchase from an import.
+export function sourceMatch(value,records,catalog){
+ let u;try{u=new URL(value)}catch{return null}
+ const m=u.hash.match(/^#collection\/([a-zA-Z0-9-]{8,80})$/);
+ if(!m||u.origin!=='https://cards.shiishopping.com'||u.username||u.password||u.search||u.pathname!=='/')return null;
+ const record=records.find(r=>r.source_id===m[1]);
+ const assetId=record?.saved?.url?.startsWith('/pools?public=')?new URLSearchParams(record.saved.url.split('?')[1]).get('public'):null;
+ const asset=catalog.find(a=>record?.saved?.scope==='private'?a.private_pool_id===record.saved.id:
+  a.scope!=='private'&&(a.id===assetId||a.source?.url===u.href||Object.values(a.source_cards||{}).some(x=>x.collection_id===m[1])));
+ if(!record&&!asset)return null;
+ const inStock=!!asset&&catalog.some(a=>(asset.private_pool_id?a.private_pool_id===asset.private_pool_id:
+  !a.private_pool_id&&a.category===asset.category&&a.series===asset.series)&&a.has_intake);
+ return {record,asset,inStock};
+}
+
+export function needsReview(pool,card){
+ if(confirmed(card))return false;
+ if(!pool.saved||!pool.published_snapshot)return true;
+ const original=pool.published_snapshot.cards.find(c=>c.id===card.id);
+ return !original||fingerprint(original)!==fingerprint(card);
+}
