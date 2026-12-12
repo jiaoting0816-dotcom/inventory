@@ -36,3 +36,11 @@ export function needsReview(pool,card){
  const original=pool.published_snapshot.cards.find(c=>c.id===card.id);
  return !original||fingerprint(original)!==fingerprint(card);
 }
+
+// Only a deliberate choice of a known candidate resolves an ambiguous solo.
+export function suggestRegular(card){
+ const normalize=s=>String(s||'').trim().toLowerCase();
+ if(!card.suggest_regular||card.confirmed||card.version?.trim()||!card.member?.trim())return false;
+ if(!card.candidates?.some(c=>normalize(c.group)===normalize(card.group)&&normalize(c.member)===normalize(card.member)))return false;
+ card.version='普卡';return true;
+}

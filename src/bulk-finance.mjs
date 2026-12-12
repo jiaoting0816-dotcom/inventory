@@ -2,9 +2,32 @@ import {costPortion,splitCost} from './cost-math.mjs';
 const fail=m=>{throw Error(m)};
 const money=v=>{if(!/^\d+(\.\d{1,2})?$/.test(String(v))||+v>1e8)fail('金额须为非负数，最多两位小数');return Math.round(+v*100)};
 function shares(total,weights){let sum=weights.reduce((a,b)=>a+b,0),cum=0,prev=0;return weights.map(w=>{cum+=w;let value=Math.round(total*cum/sum),part=value-prev;prev=value;return part})}
-export function financePreview(s,r){
+import {linkedAsset} from './inventory-summary.mjs';
+// Directory labels are a projection. Only server-read asset links select stock for a cost edit.
+export function financeGroups(s,assets=[]){
+ const groups=new Map();
+ for(const item of s.items){
+  const asset=assets.find(a=>linkedAsset(item,a));
+  const {category,series}=asset||item;
+  const privateId=asset?.private_pool_id||((item.pool_id||'').startsWith('private-')?item.pool_id:'');
+  const scope=privateId?'private':asset?'public':'legacy';
+  const key=JSON.stringify([scope,privateId||category,privateId?'':series]);
+  if(!groups.has(key))groups.set(key,{scope,category,series,item_ids:[]});
+  groups.get(key).item_ids.push(item.id);
+ }
+ // Stable account-local anchor; all submitted batch IDs must belong to this exact group.
+ return [...groups.values()].map(g=>({...g,anchor:Math.min(...g.item_ids)}));
+}
+function costGroup(s,r,assets){
+ const groups=financeGroups(s,assets).filter(g=>g.category===r.category&&g.series===r.series&&
+  (r.anchor===undefined||g.anchor===r.anchor));
+ if(groups.length!==1)fail('系列不存在或有同名卡池，请刷新并重新选择所属卡池');
+ return groups[0];
+}
+
+export function financePreview(s,r,assets=[]){
  if(r.kind!=='cost')fail('无效金额操作');
- const itemIds=s.items.filter(i=>i.category===r.category&&i.series===r.series).map(i=>i.id);
+ const group=costGroup(s,r,assets),itemIds=group.item_ids;
  let rows=s.batches.filter(b=>itemIds.includes(b.item_id)&&!b.deletion&&b.cost_known===false);
  if(r.ids!==undefined){if(!Array.isArray(r.ids)||!r.ids.length||r.ids.length>1000||new Set(r.ids).size!==r.ids.length||r.ids.some(id=>!rows.some(b=>b.id===id)))fail('请选择本系列待补成本批次；已有成本不能覆盖');rows=rows.filter(b=>r.ids.includes(b.id))}
  if(!rows.length)fail('该系列没有待补成本的批次');
@@ -16,13 +39,13 @@ export function financePreview(s,r){
  return {batch_id:b.id,item_id:b.item_id,member:b.member||'',name:item.name,date:b.date,qty:b.qty,remaining:b.remaining,total_cost:parts[index],remaining_cost:amounts.at(-1),before_total_cost:b.total_cost,before_remaining_cost:b.remaining_cost,allocations:allocations.map((a,k)=>({sale_id:a.sale_id,qty:a.qty,before_cost:a.cost,cost:amounts[k]})),gifts:gifts.map((g,k)=>({id:g.id,sent:g.sent,remaining:g.remaining,before_sent_cost:g.sent_cost,before_remaining_cost:g.remaining_cost,sent_cost:amounts[allocations.length+k*2],remaining_cost:amounts[allocations.length+k*2+1]}))};});
  const saleIds=[...new Set(lines.flatMap(l=>l.allocations.map(a=>a.sale_id)))];
  const sales=s.sales.filter(x=>saleIds.includes(x.id)).map(sale=>{const as=s.allocations.filter(a=>a.sale_id===sale.id);return {id:sale.id,qty:sale.qty,revenue:sale.revenue,before_cost:sale.cost,before_known:sale.cost_known!==false,cost:as.reduce((n,a)=>n+(lines.find(l=>l.batch_id===a.batch_id)?.allocations.find(x=>x.sale_id===sale.id)?.cost??a.cost),0),cost_known:as.every(a=>rows.some(b=>b.id===a.batch_id)||s.batches.find(b=>b.id===a.batch_id)?.cost_known!==false)}});
- const token=JSON.stringify({rows,allocations:s.allocations.filter(a=>rows.some(b=>b.id===a.batch_id)),gifts:(s.gifts||[]).filter(g=>rows.some(b=>b.id===g.batch_id)),sales:s.sales.filter(x=>saleIds.includes(x.id)),total,estimated:r.estimated===true});
+ const token=JSON.stringify({scope:group.scope,anchor:group.anchor,series:group.series,category:group.category,rows,allocations:s.allocations.filter(a=>rows.some(b=>b.id===a.batch_id)),gifts:(s.gifts||[]).filter(g=>rows.some(b=>b.id===g.batch_id)),sales:s.sales.filter(x=>saleIds.includes(x.id)),total,estimated:r.estimated===true});
  return {ids:rows.map(b=>b.id),qty,total,estimated:r.estimated===true,lines,sales,token};
 }
-export function applyEstimatedCost(state,r){
+export function applyEstimatedCost(state,r,assets=[]){
  if(r.request_key&&state.cost_entries?.some(e=>e.request_key===r.request_key))return;
  if(r.request_key&&!/^[-a-zA-Z0-9]{16,100}$/.test(r.request_key))fail('请求标识无效');
- const p=financePreview(state,r);if(r.token!==p.token)fail('库存、成本或金额已变化，请重新预览');
+ const p=financePreview(state,r,assets);if(r.token!==p.token)fail('库存、成本或金额已变化，请重新预览');
  const s=structuredClone(state),at=new Date().toISOString(),key=r.request_key||crypto.randomUUID();
  for(const l of p.lines){const b=s.batches.find(b=>b.id===l.batch_id);Object.assign(b,{total_cost:l.total_cost,remaining_cost:l.remaining_cost,cost:costPortion(l.total_cost,1,b.qty),cost_known:true,cost_estimated:p.estimated,cost_source:'bulk',cost_entry_id:key,cost_updated_at:at});
  for(const a of l.allocations)s.allocations.find(x=>x.batch_id===b.id&&x.sale_id===a.sale_id).cost=a.cost;

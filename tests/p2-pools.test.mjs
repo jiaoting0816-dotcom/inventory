@@ -55,3 +55,41 @@ test('published title alone needs no card review; changed cards require explicit
  p.cards[0].version='隐藏';assert.deepEqual(p.cards.filter(c=>needsReview(p,c)).map(c=>c.id),['1']);
  confirmCard(p.cards[0]);assert.equal(needsReview(p,p.cards[0]),false);
 });
+
+import {financeGroups,financePreview} from '../src/bulk-finance.mjs';
+import {reviewIssues,suggestRegular} from '../public/link-review-core.mjs';
+const ppw=publicAsset({id:'asset-one',active:1,payload:JSON.stringify({category:'原分类',series:'原系列',ip:'PPW',members:'["Pond","Phuwin"]',member_images:'{}'})});
+test('PPW pair secret does not count as a second solo version; choosing PPW keeps manual edits',()=>{
+ const people=[{name:'Pond',id:1},{name:'Phuwin',id:2}];
+ const cards=['Pond','Phuwin','PondPhuwin - Secret'].map((name,i)=>({name,collection_id:'pool',id:'c'+i,artist_ids:i===2?[1,2]:[i+1]}));
+ const read=(assets,rows=cards)=>parseCards({id:'pool'},rows,people,assets).map(c=>({...c,id:c.source_id}));
+ const rows=read([ppw]);assert.deepEqual(rows.map(c=>c.version),['普卡','普卡','隐藏']);
+ rows[2].group='PPW';assert.deepEqual(reviewIssues({cards:rows.map(confirmCard)}),[]);
+ const jasper={ip:'JASPER',members:'["Pond"]'};
+ const [c]=read([ppw,jasper]);assert.equal(c.version,'');assert.equal(suggestRegular(c),false);
+ c.group='ppw';assert.equal(suggestRegular(c),true);assert.equal(c.version,'普卡');
+ c.version='A';assert.equal(suggestRegular(c),false);assert.equal(c.version,'A');
+ c.version='';confirmCard(c);assert.equal(suggestRegular(c),false);
+ const multi=read([ppw],[...cards,{...cards[0],id:'c4'}]);assert.equal(multi[0].version,'');assert.equal(suggestRegular(multi[0]),false);
+});
+test('cost scope follows repeat renames, prevents same-name private or unrelated fills and preserves receipt on replay',()=>{
+ const s=emptyState(),current={...ppw,series:'新系列',category:'新分类'},latest={...current,series:'再次改名'};
+ const mine={...latest,scope:'private',private_pool_id:'mine',pool_id:'private-mine',id:'private-one',cp_id:'private-ppw'};
+ const other={...latest,series:'无关系列',id:'other',pool_id:'pool-other'};
+ const add=a=>mutate(s,'intake',{rows:[applyAsset({member_quantities:{Pond:2,Phuwin:1},cost_mode:'total',total_cost:''},a)]});
+ add(ppw);const original=structuredClone(s.items[0]),ids=s.batches.map(b=>b.id);
+ const edit={category:current.category,series:current.series,ids,total:'1.00',kind:'cost',request_key:'cost-rename-request-001'};
+ const oldPreview=financePreview(s,edit,[current]);assert.equal(oldPreview.qty,3);
+ add(current);add(mine);add(other);const assets=[latest,mine,other];
+ assert.equal(s.items.length,3);const groups=financeGroups(s,assets);assert.equal(groups.length,3);
+ assert.throws(()=>mutate(s,'bulk-cost',{...edit,token:oldPreview.token},assets));
+ const req={...edit,series:latest.series,anchor:groups.find(g=>g.scope==='public'&&g.series===latest.series).anchor};
+ const baseline=structuredClone(s);
+ for(const id of [s.batches[4].id,s.batches[6].id])assert.throws(()=>financePreview(s,{...req,ids:[...ids,id],_assets:[latest]},assets));
+ assert.throws(()=>financePreview(s,{...req,anchor:undefined},assets));assert.deepEqual(s,baseline);
+ const p=financePreview(s,req,assets);assert.deepEqual(p.lines.map(l=>l.total_cost),[67,33]);
+ const save=()=>mutate(s,'bulk-cost',{...req,token:p.token},assets);save();const once=structuredClone(s);save();assert.deepEqual(s,once);
+ assert.deepEqual(s.batches.slice(2),baseline.batches.slice(2));assert.equal(s.items[0].name,original.name);
+ assert.equal(s.cost_entries.length,1);assert.equal(s.cost_entries[0].total,100);
+ assert.equal(financePreview(s,{...req,ids:s.batches.slice(2,4).map(b=>b.id)},assets).qty,3);
+});
