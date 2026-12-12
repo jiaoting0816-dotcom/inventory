@@ -81,3 +81,41 @@ test('混合已知与未知销售成本，筛选净收入按销售行，不重�
  assert.equal(totals(s).pending,1);
  assert.equal(totals(s).average,null);
 });
+
+function report(){
+ const items=[1,2,3].map(id=>({id,category:'卡',series:id===3?'乙':'甲'}));
+ const sales=[{id:1,item_id:1,order_id:1,revenue:3000,cost:2142},{id:2,item_id:2,order_id:1,revenue:800,cost:500}];
+ const display={cost:false,profit:true,average:false,net:false,gift:false,after:false,category:true,series:true};
+ const db={items,sales,gifts:[{item_id:3,sent:1,sent_cost:120}],batches:[],preferences:{display}};
+ const yuan=n=>'¥'+(n/100).toFixed(2);
+ const ui=vm.runInNewContext(readFileSync(new URL('../public/finance.js',import.meta.url),'utf8')+
+  '\n({compactFigures,csvRows,saleAmounts,afterGifts,giftExpenseText,saleSeries})',
+  {db,view:'sales',financeVisible:()=>true,yuan,costText:yuan,profitText:s=>yuan(s.revenue-s.cost)});
+ return {db,display,...ui};
+}
+test('筛选只剩同系列一款，分类和系列仍含已清空销售及只有赠品的来源',()=>{
+ const {db,display,compactFigures,csvRows}=report(),items=[db.items[1]];
+ display.after=true;
+ assert.match(compactFigures(items),/¥3\.00/);
+ assert.match(compactFigures(items,'category'),/¥11\.58.*¥10\.38/);
+ assert.match(compactFigures(items,'series'),/¥11\.58.*¥11\.58/);
+ const rows=csvRows(items).map(r=>r.join(' ')).join('\n');
+ assert.match(rows,/当前筛选汇总.*¥3\.00/);
+ assert.match(rows,/分类累计.*¥11\.58/);
+ assert.match(rows,/系列累计.*¥11\.58/);
+});
+test('普通 CSV 和销售详情独立控制成本、利润、净收、赠品与扣赠后利润',()=>{
+ const {db,display,csvRows,saleAmounts,afterGifts,giftExpenseText,saleSeries}=report();
+ db.items[1].series='乙';assert.equal(saleSeries([db.sales[0]]),'甲 / 乙');
+ for(let mask=0;mask<32;mask++){
+  ['cost','profit','net','gift','after'].forEach((k,n)=>display[k]=!!(mask&(1<<n)));
+  const [header,line]=csvRows(db.items);
+  for(const [label,key] of [['已售成本','cost'],['销售利润','profit'],['净收入','net']])assert.equal(header.includes(label),display[key]);
+  assert.equal(line.includes('21.42'),display.cost);
+  assert.equal(line.includes('8.58'),display.profit);
+  assert.equal(saleAmounts(db.sales[0]).includes('21.42'),display.cost);
+  assert.equal(saleAmounts(db.sales[0]).includes('8.58'),display.profit);
+  assert.equal(afterGifts(db.sales,db.gifts).includes('10.38'),display.after);
+  assert.equal(giftExpenseText('支出',120,true).includes('1.20'),display.gift);
+ }
+});

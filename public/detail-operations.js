@@ -35,7 +35,7 @@ function salesHistory(){
   const allocations=db.allocations.filter(a=>a.sale_id===s.id),labels=[...new Set(allocations.map(a=>cardByBatch.get(a.batch_id)).filter(Boolean))];
   return `<tr><td>${esc(s.date)}<small>${s.order_id?'订单 #'+s.order_id:'销售 #'+s.id}</small></td>
   <td>${esc(labels.join(' / ')||s.member||'未拆分')}</td><td>${s.qty}</td><td class="p1-net">${money(s.revenue)}</td>
-  <td><details><summary>销售明细</summary><p class="p1-profit">成本 ${costText(s.cost,s.cost_known!==false)} · 利润 ${costText(s.revenue-s.cost,s.cost_known!==false)}</p>
+  <td><details><summary>销售明细</summary><p>${saleAmounts(s)}</p>
   ${allocations.map(a=>`<p>批次 #${a.batch_id} · ${a.qty} 张</p>`).join('')}
   <button type="button" data-detail-sale="${s.id}">查看 / 更正订单</button></details></td></tr>`;
  }).join('')}</tbody></table></div>`;

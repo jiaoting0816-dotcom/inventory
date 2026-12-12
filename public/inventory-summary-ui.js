@@ -57,7 +57,7 @@ openSale=function(id){
   }
   const paid=inputs.querySelector('[name=gross]').value!=='';
   $('#liveSale').textContent=[qty+' 张','实付 '+(paid?yuan(gross):'待填'),'邮费 '+yuan(shipping),
-   f.net&&paid?'净收入 '+yuan(net):'',f.profit?'售出成本 '+(known?yuan(cost):'待核算'):'',
+   f.net&&paid?'净收入 '+yuan(net):'',f.cost?'售出成本 '+(known?yuan(cost):'待核算'):'',
    f.profit&&paid?(known?((net>=cost?'盈利 ':'亏损 ')+yuan(Math.abs(net-cost))):'利润待核算'):'',
    paid&&gross===0?'零元售出仍算销售；若是赠品，请使用赠品仓。':''].filter(Boolean).join(' · ');
  }

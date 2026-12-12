@@ -28,3 +28,11 @@ body.p1-hide-cost .summary-cost,body.p1-hide-average .summary-average{visibility
 body.p1-hide-net .detail-center .p1-net,body.p1-hide-profit .p1-profit{display:none}
 #newSaleSummary{white-space:pre-line}
 #stockScope{min-width:96px}
+.inventory-series .series-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px}
+.inventory-series .series-heading .p1-figures{grid-column:1/-1;margin:0;padding:3px 0;background:none}
+.inventory-series .series-heading .p1-figures span{font-size:12px;letter-spacing:normal;color:#476352}
+.inventory-series .series-heading p{margin:0}
+@media(max-width:600px){.inventory-series .series-heading{grid-template-columns:1fr}.inventory-series .series-heading p{text-align:left}}
+.inventory-series .series-heading{grid-template-columns:minmax(0,1fr) auto auto}
+.inventory-series .series-heading::after{grid-column:3;grid-row:1}
+@media(max-width:600px){.inventory-series .series-heading{grid-template-columns:minmax(0,1fr) auto}.inventory-series .series-heading p{grid-column:1/-1}.inventory-series .series-heading::after{grid-column:2;grid-row:1}}

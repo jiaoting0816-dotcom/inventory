@@ -62,7 +62,7 @@ function giftBulkForm(g){
  if(stored){
   const data=JSON.parse(stored);plan=data.plan;pending=true;
   fields.disabled=true;$('#giftNote').value=plan.note;
-  info.textContent=data.preview+'\n结果待确认，请先核查原请求。';
+  info.textContent=(displayFields().gift?data.preview:'')+'\n结果待确认，请先核查原请求。';
   btn.textContent='核查并安全重试';
  }
  $('#giftBack').onclick=()=>pending?accountDialog.close():giftPanel();
@@ -75,11 +75,11 @@ function giftBulkForm(g){
     const r={request_key:crypto.randomUUID(),note,expected_account_id:me.id};
     if(g){
      plan={...r,id:g.id,qty:g.sent,cost:g.sent_cost,known:g.cost_known};
-     info.textContent='批次 #'+g.batch_id+' 恢复 '+g.sent+' 张，冲销支出 '+costText(g.sent_cost,g.cost_known);
+     info.textContent='批次 #'+g.batch_id+' 恢复 '+g.sent+' 张'+giftExpenseText('，冲销支出 ',g.sent_cost,g.cost_known);
     }else{
      r.gifts=selected();
      const p=await accountRequest('gift-expense/preview',r);
-     info.textContent=p.lines.map(l=>giftLabel(l)+' · 批次 #'+l.id+' −'+l.qty+' 张 · '+costText(l.cost,l.known)).join('\n')+'\n本次支出 '+costText(p.lines.reduce((n,l)=>n+l.cost,0),p.lines.every(l=>l.known));
+     info.textContent=p.lines.map(l=>giftLabel(l)+' · 批次 #'+l.id+' −'+l.qty+' 张'+giftExpenseText(' · ',l.cost,l.known)).join('\n')+giftExpenseText('\n本次支出 ',p.lines.reduce((n,l)=>n+l.cost,0),p.lines.every(l=>l.known));
      plan={...r,gift_token:p.token};
     }
     btn.textContent=g?'确认冲销':'确认转入';return;

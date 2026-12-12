@@ -71,7 +71,7 @@ function newBulkSalePanel(){
    }
    if(qty)return '售出日期前可售库存不足';
   }
-  return ['实付 '+(r.gross?yuan(+r.gross*100):'待填'),'邮费 '+yuan(+r.shipping*100),f.net&&r.gross?'净收 '+yuan(net):'',f.profit?'售出成本 '+costText(cost,known):'',f.profit&&r.gross?(known?(net>=cost?'盈利 ':'亏损 ')+yuan(Math.abs(net-cost)):'利润待核算'):'',r.gross&&+r.gross===0?'零元亦计销售，赠品请使用赠品仓':''].filter(Boolean).join(' · ');
+  return ['实付 '+(r.gross?yuan(+r.gross*100):'待填'),'邮费 '+yuan(+r.shipping*100),f.net&&r.gross?'净收 '+yuan(net):'',f.cost?'售出成本 '+costText(cost,known):'',f.profit&&r.gross?(known?(net>=cost?'盈利 ':'亏损 ')+yuan(Math.abs(net-cost)):'利润待核算'):'',r.gross&&+r.gross===0?'零元亦计销售，赠品请使用赠品仓':''].filter(Boolean).join(' · ');
  }
  $('#newSaleSearch').oninput=e=>area.querySelectorAll('#newSaleRows label').forEach(el=>el.hidden=!el.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
  area.oninput=()=>{attempt++;plan=null;save.disabled=true;info.textContent=totals(read())};
@@ -84,7 +84,7 @@ function newBulkSalePanel(){
    if(v!==attempt)return;
    const gift=p.gift_lines||[],expense=gift.reduce((n,l)=>n+l.cost,0);
    plan={...r,token:p.token,gift_token:p.gift_token};
-   info.textContent=totals(r)+(gift.length?'\n随单赠品 '+gift.reduce((n,g)=>n+g.qty,0)+' 张'+(f.gift?' · 支出 '+costText(expense,gift.every(l=>l.known)):''):'')+'\n'+p.lines.map(l=>entries.find(e=>e.item_id===l.item_id&&e.member===l.member).label+' × '+l.qty+(f.net?' · 净收 '+yuan(l.revenue):'')).join('\n');
+   info.textContent=totals(r)+(f.after?'\n'+afterGifts(p.lines,gift):'')+(gift.length?'\n随单赠品 '+gift.reduce((n,g)=>n+g.qty,0)+' 张'+(f.gift?' · 支出 '+costText(expense,gift.every(l=>l.known)):''):'')+'\n'+p.lines.map(l=>entries.find(e=>e.item_id===l.item_id&&e.member===l.member).label+' × '+l.qty+(f.net?' · 净收 '+yuan(l.revenue):'')).join('\n');
    save.disabled=false;area.querySelector('details').open=false;save.scrollIntoView({block:'center'});
   }catch(e){info.textContent=e instanceof SyntaxError?'响应异常，请重新预览':e.message}
   finally{review.disabled=false}
