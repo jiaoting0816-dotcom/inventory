@@ -155,3 +155,24 @@ body main{width:100%;margin:0;padding:12px}
 .zseries>span:not(.expandText){flex:1 1 auto}
 .zseries>span:nth-child(2){text-align:left}
 }
+
+#viewSettings .zscope,.zone-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#viewSettings .zscope{justify-content:space-between}
+.zone-tabs{margin-top:14px;border-top:1px solid var(--edge);padding:14px 0 4px}
+.zone-tabs button{padding:7px 11px;margin:0;font-size:13px}
+.zone-tabs [aria-pressed=true]{background:var(--deep);color:white;border-color:var(--deep)}
+#viewSettings .zfoot{position:static;margin-top:12px;border-top:1px solid var(--edge)}
+#viewSettings .zfoot>[data-set]{margin-right:auto;color:var(--deep);border-color:transparent;background:transparent}
+#viewSettings .zhead b{font-weight:400;font-size:13px}
+#detailInputs .adjustGrid{width:100%;flex:0 0 100%}
+#detailInputs .adjustGrid .op-title{white-space:nowrap}
+#detailInputs .adjustGrid :is(input,output){width:100%;text-align:right}
+#detailInputs .adjustGrid :is(span,output){text-align:right}
+#detailInputs .adjustGrid>b{width:auto}
+@media(max-width:760px){
+ .zone-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+ .zone-tabs button,#viewSettings .zfoot button{font-size:12px;padding:7px 3px;white-space:nowrap}
+ #viewSettings .zfoot button{width:auto}
+ #detailInputs .adjustGrid{grid-template-columns:minmax(50px,1fr) 32px repeat(2,minmax(41px,1fr)) 50px}
+ #detailInputs .adjustGrid input{width:100%}
+}

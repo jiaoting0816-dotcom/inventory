@@ -36,18 +36,29 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&tip){e.preventDefau
 function settings(){
  const f=displayFields()
  accountPanel('显示设置',`<form id="viewSettings">
- <div>默认库存范围${help('scope')}<select name="scope">${Object.entries(stockScopes).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
- ${Object.entries({...zones,csv:'普通 CSV 导出'}).map(([z,title])=>`<section data-zone="${z}"><div class="zhead"><b>${title}</b>
- <button type="button" data-set="all">全选</button><button type="button" data-set="none">全部隐藏</button><button type="button" data-set="default">恢复默认</button></div>
+ <div class="zscope"><span>默认库存范围${help('scope')}</span><select name="scope" aria-label="默认库存范围">${Object.entries(stockScopes).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+ <div class="zone-tabs">${Object.entries({...zones,csv:'CSV 导出'}).map(([z,t])=>`<button type="button" data-panel="${z}">${t}</button>`).join('')}</div>
+ ${Object.entries({...zones,csv:'普通 CSV 导出'}).map(([z,title])=>`<section data-zone="${z}"><div class="zhead"><b>${title} · 已选 <output></output> 项</b>
+ <button type="button" data-set="all">全选</button><button type="button" data-set="none">全部隐藏</button></div>
  <div class="zchecks">${(z==='csv'?Object.keys(financeLabels):options(z)).map(k=>`<div><label><input type="checkbox" name="${z}" value="${k}" ${(z==='csv'?f[k]:keys(z).includes(k))?'checked':''}>${(z==='csv'?financeLabels[k]:labels[k]||colsB[k])}</label>${help(k)}</div>`).join('')}</div></section>`).join('')}
  <small>页面、普通导出各自独立。净收入导出含实付、邮费及手续费。完整备份和分享范围不受影响。</small>
- <div class="zfoot"><button type="button" id="cancelView">取消</button><button class="primary">保存设置</button></div></form>`)
+ <div class="zfoot"><button type="button" data-set="default">恢复本区默认</button><button type="button" id="cancelView">取消</button><button class="primary">保存设置</button></div></form>`)
  const form=$('#viewSettings')
  form.elements.scope.value=f.scope
  $('#cancelView').onclick=()=>accountDialog.close()
+ let current
+ const count=()=>{current.querySelector('output').textContent=current.querySelectorAll('input:checked').length}
+ function choose(z){
+  for(const el of form.querySelectorAll('[data-panel]'))el.setAttribute('aria-pressed',String(el.dataset.panel===z))
+  for(const el of form.querySelectorAll('[data-zone]')){el.hidden=el.dataset.zone!==z;if(!el.hidden)current=el}
+  count()
+ }
+ choose('home');form.onchange=count
  form.onclick=e=>{
+  if(e.target.dataset.panel)return choose(e.target.dataset.panel)
   const op=e.target.dataset.set;if(!op)return
-  for(const el of e.target.closest('section').querySelectorAll('input'))el.checked=op==='all'||op==='default'&&(el.name==='csv'?['category','series','net'].includes(el.value):defaults[el.name].includes(el.value))
+  for(const el of current.querySelectorAll('input'))el.checked=op==='all'||op==='default'&&(el.name==='csv'?['category','series','net'].includes(el.value):defaults[el.name].includes(el.value))
+  count()
  }
  form.onsubmit=async e=>{
   e.preventDefault()
@@ -119,7 +130,7 @@ document.addEventListener('click',async e=>{
   const {roles,version}=await accountRequest('standard-roles')
   accountPanel('CP 标准名称与别名',`<p>按固定组合编号同步公共卡池的显示和搜索。旧称继续可搜，私人卡池和采购原始记录保留。</p>
    <label>组合<select id="standardChoice">${roles.map((r,i)=>`<option value="${i}">${esc(r.name)} · ${r.count} 组</option>`).join('')}</select></label>
-   <label>标准显示名 <span class="loss">*</span><input required maxlength="60" id="standardName"></label>
+   <label><span>标准显示名 <span class="loss">*</span></span><input required maxlength="60" id="standardName"></label>
    <label>新增别名（逗号分隔）<input id="standardAliases"></label><p id="existingAliases"></p>
    <div id="standardImpact"></div><button id="standardPreview">预览影响</button>
    <button class="primary" id="standardSave" hidden>确认保存</button>`)

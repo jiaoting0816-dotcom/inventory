@@ -140,3 +140,40 @@ test('别名及卡面编号与私人图不互串，新增公共池复用标准�
  assert.equal(displayAsset({...a,cp_id:'cp-clover',ip:'CLOVER'},next).ip,'CLOVER')
  assert.equal(displayAsset({...a,cp_id:'cp-greatbright',ip:'BrightGreat'},next).ip,'GreatBright')
 })
+test('零元跨系列订单分币不产生负实付，净收入和各扣费按行及整单勾稽',()=>{
+ for(const qty of [[1,1],[1,2,4],[3,1,2,5]]){
+  for(let gross=0;gross<=9;gross++)for(let shipping=0;shipping<=6;shipping++)for(let fee=0;fee<=6;fee++){
+   const total=qty.reduce((a,b)=>a+b),orders=[{id:1,gross,shipping,fee}]
+   let n=0,net=0
+   const sales=qty.map((q,i)=>{
+    n+=q
+    const next=Math.round((gross-shipping-fee)*n/total)
+    const line={id:i+1,order_id:1,item_id:i+1,qty:q,revenue:next-net}
+    net=next
+    return line
+   })
+   const state={sales,orders},lines=sales.map(s=>lineFigures(state,[s]))
+   for(const line of lines){
+    assert.ok(line.paid>=0&&line.ship>=0&&line.fee>=0)
+    assert.equal(line.paid-line.ship-line.fee,line.net)
+   }
+   for(const [k,t] of Object.entries({paid:gross,ship:shipping,fee,net:gross-shipping-fee}))assert.equal(lines.reduce((sum,l)=>sum+l[k],0),t)
+  }
+ }
+})
+test('跨池批量登记零实付、1 分实付与奇数分扣费，单行筛选和 CSV 与改价后原单一致',()=>{
+ const s=stock(),r={...order,gross:'0',shipping:'0.01',fee:'0.01',gifts:[],rows:[1,2].map(item_id=>({item_id,member:'A',qty:1}))}
+ mutate(s,'bulk-sale-new',{...r,token:previewBulkSale(s,r).token})
+ runtime.db=s;runtime.view='sales';runtime.financeVisible=()=>true;s.preferences.display={net:true}
+ for(const [gross,shipping,fee] of [['0','0.01','0.01'],['0.01','0.01','0.01'],['125','8.01','1.01']]){
+  if(gross!=='0')mutate(s,'edit-sale-order',{id:1,gross,shipping,fee})
+  const pay=s.sales.map((l,i)=>{
+   const {paid,ship,fee,net}=lineFigures(s,[l]),row=runtime.csvRows([s.items[i]])[1]
+   assert.ok(paid>=0&&ship>=0&&fee>=0);assert.equal(paid-ship-fee,net)
+   assert.deepEqual([...row.slice(6,10)],[paid,ship,fee,net].map(n=>(n/100).toFixed(2)))
+   return paid
+  })
+  assert.equal(pay[0]+pay[1],Number(gross)*100)
+  if(gross==='125')assert.deepEqual(pay,[6250,6250])
+ }
+})

@@ -133,11 +133,20 @@ function lineFigures(state,lines){
   const gifts=(state.gifts||[]).filter(g=>g.kind==='order'&&g.order_id===o.id&&g.sent)
   if(gifts.some(g=>g.cost_known===false))giftPending++
   const expense=gifts.reduce((n,g)=>n+g.sent_cost,0)
-  let n=0
+  // Cover each saved negative net first. Split the remaining cost of delivery and
+  // platform fees together, then assign postage within those cents. Rounding
+  // the two charges independently can fabricate a negative buyer payment.
+  const charges=(o.shipping||0)+(o.fee||0)
+  const floor=all.reduce((a,s)=>a+Math.max(-s.revenue,0),0)
+  const share=(amount,n,weight)=>weight?Number((BigInt(amount)*BigInt(n)+BigInt(Math.floor(weight/2)))/BigInt(weight)):0
+  let n=0,allocated=0,postage=0
   for(const s of all){
-   const portion=v=>Math.round((v||0)*(n+s.qty)/total)-Math.round((v||0)*n/total)
-   if(chosen.has(s.id)){ship+=portion(o.shipping);fee+=portion(o.fee);gift+=portion(expense)}
-   n+=s.qty
+   const portion=v=>share(v,n+s.qty,total)-share(v,n,total)
+   const charge=charges>=floor?Math.max(-s.revenue,0)+portion(charges-floor):portion(charges)
+   allocated+=charge
+   const next=share(o.shipping||0,allocated,charges),delivery=next-postage
+   if(chosen.has(s.id)){ship+=delivery;fee+=charge-delivery;gift+=portion(expense)}
+   n+=s.qty;postage=next
   }
  }
  paid=net+ship+fee
