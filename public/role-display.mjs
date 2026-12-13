@@ -30,3 +30,4 @@ export function roleRank(value,memberCount=1){
 }
 
 export const distinctMembers=labels=>new Set(labels.map(name=>String(name).split(/\s*·\s*|-(?:隐藏|普卡|a|b|sr|ssr|[0-9]+)$/i)[0].toLowerCase())).size;
+export const rolePairs=pairs;

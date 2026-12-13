@@ -27,19 +27,19 @@ openSale=function(id){
     <input type="number" data-summary-sale="${n}" ${available?"":"disabled"} value="0" min="0" max="${available}" step="1"></label>`).join('')||'<p>当前没有可售卡面。</p>'}
    ${field('gross','整单实付（元）','number','','required min="0" step=".01"')}
    ${field('shipping','邮费（元）','number','0','min="0" step=".01"')}
-   ${field('date','售出日期','date',today(),'required')}
+   ${feeField()}${field('date','售出日期','date',today(),'required')}
    <label class="wide">销售备注<textarea name="note" maxlength="1000"></textarea></label>
-  </div><details id="orderGift"><summary>＋ 随单赠品（不计销售数量和收入）</summary><div id="orderPicker"></div></details>
+  </div><details id="orderGift"><summary>＋ 添加赠品（选填）</summary><div id="orderPicker"></div></details>
   </fieldset><p id="liveSale" aria-live="polite"></p><p id="summarySaleFeedback"  role="status"></p>
   <button type="button" id="summarySalePreview">检查并预览</button>
   <button type="button" id="summarySaleSave" hidden>确认售出</button>`,'');
  const inputs=$('#summarySaleInputs'), preview=$('#summarySalePreview'), save=$('#summarySaleSave'), status=$('#summarySaleFeedback');
  inputs.querySelectorAll('input[required]').forEach(el=>el.insertAdjacentHTML('beforebegin','<span class="op-required"> *</span>'));
- inputs.querySelector('[name=gross]').insertAdjacentHTML('beforebegin','<small tabindex="0" title="买家实际支付的整单金额，暂不扣除卖家承担的邮费。"> ⓘ</small>');
- const selectedGifts=giftPicker($('#orderPicker'),()=>{});
+ inputs.querySelector('[name=gross]').insertAdjacentHTML('beforebegin',panels.help('paid'));
+ const selectedGifts=orderPicker($('#orderPicker'),group,cards);
  function live(){
-  const f=displayFields(),value=k=>Math.round(Number(inputs.querySelector('[name='+k+']').value)*100);
-  const gross=value('gross'),shipping=value('shipping'),net=gross-shipping;
+  const f=panels.flags('preview'),value=k=>Math.round(Number(inputs.querySelector('[name='+k+']').value)*100);
+  const gross=value('gross'),shipping=value('shipping'),net=gross-shipping-value('fee'),gift=selectedGifts.update();
   let cost=0,qty=0,known=true;
   const date=inputs.querySelector('[name=date]').value;
   for(const field of inputs.querySelectorAll('[data-summary-sale]')){
@@ -56,10 +56,10 @@ openSale=function(id){
    if(left){$('#liveSale').textContent=card.name+'：该日期前可售不足';return}
   }
   const paid=inputs.querySelector('[name=gross]').value!=='';
-  $('#liveSale').textContent=[qty+' 张','实付 '+(paid?yuan(gross):'待填'),'邮费 '+yuan(shipping),
+  $('#liveSale').textContent=[qty+' 张','实付 '+(paid?yuan(gross):'待填'),'邮费 '+yuan(shipping),'手续费 '+yuan(value('fee')),
    f.net&&paid?'净收入 '+yuan(net):'',f.cost?'售出成本 '+(known?yuan(cost):'待核算'):'',
    f.profit&&paid?(known?((net>=cost?'盈利 ':'亏损 ')+yuan(Math.abs(net-cost))):'利润待核算'):'',
-   paid&&gross===0?'零元售出仍算销售；若是赠品，请使用赠品仓。':''].filter(Boolean).join(' · ');
+   saleLiveGifts(f,gift,paid&&known?net-cost:null),paid&&gross===0?'零元售出仍算销售；若是赠品，请使用赠品仓。':''].filter(Boolean).join(' · ');
  }
  live();
  let reviewed=null;
@@ -92,7 +92,7 @@ openSale=function(id){
    const result=await saleRequest('summary-sale/preview',body);
    reviewed={...body,token:result.token,gift_token:result.gift_token};
    const gifts=result.gift_lines||[],giftCost=gifts.reduce((n,l)=>n+l.cost,0),giftKnown=gifts.every(l=>l.known);
-   const f=displayFields();
+   const f=panels.flags('preview');
    if(gifts.length)$('#orderGift').open=false;
    status.textContent='核对通过 · 售出 '+result.quantity+' 张'+(f.net?' · 净收入 '+yuan(result.revenue):'')+
     (gifts.length?' · 随单赠品 '+gifts.reduce((n,l)=>n+l.qty,0)+' 张'+(f.gift?' · 支出 '+costText(giftCost,giftKnown):''):'')+

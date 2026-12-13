@@ -1,0 +1,167 @@
+const panels=(()=>{
+const labels={qty:'主库存',available:'可售数量',held:'自留数量',cost:'库存成本',avg:'平均单价',sold:'售出数量',orders:'订单数',paid:'买家实付',ship:'邮费',fee:'平台手续费',net:'净收入',cogs:'已售成本',profit:'销售利润',gift:'赠品支出',after:'扣赠后利润',groups:'组合数'}
+const notes={scope:'全部包含已售罄的卡。有库存包含可售和自留。有可售只看可售数量大于 0 的组合，仅自留只看全部自留的组合。赠品不计入主库存。',qty:'可售数量＋自留数量，不含赠品。',cost:'仍在手中的可售卡和自留卡的采购成本。',avg:'库存成本 ÷ 主库存数量。',fee:'平台从本单扣除的实际金额。未收费填 0，已经填写扣费后金额时请勿重复扣除。',net:'买家实付 − 邮费 − 平台手续费。尚未扣除已售卡的采购成本。',profit:'净收入 − 已售卡的采购成本。',gift:'随单赠品和转入散装赠品盒时已计入支出的成本。',after:'销售利润 − 赠品支出。',cogs:'按实际售出卡面对应的采购批次计算。',held:'本人保留的卡，仍计入库存成本。',available:'当前可以售出的数量，不含自留。'}
+const zones={home:'Overview',cat:'一级分类',series:'二级系列',detail:'卡面汇总',batch:'批次明细',preview:'售出预览',order:'售出记录'}
+const defaults={home:['qty','available','held','cost','sold','net','profit','after'],cat:['qty','cost','avg','profit'],series:['groups','qty','cost','avg','profit'],detail:['qty','available','held','cost','avg'],batch:['date','src','counts','unit','total'],order:['paid','ship','fee','net','profit'],preview:['net','cogs','profit','after'],scope:'全部'}
+const colsB={date:'购入日期',src:'来源',counts:'入库 / 剩余',unit:'单价',total:'批次成本',left:'剩余成本'}
+const options=k=>k==='batch'?Object.keys(colsB):k==='order'?['paid','ship','fee','net','cogs','profit','gift','after']:k==='detail'?['qty','available','held','cost','avg']:k==='preview'?['net','cogs','profit','gift','after']:Object.keys(labels)
+
+Object.assign(notes,{scope:notes.scope+' 无库存包含售罄和全部转出的卡面。',paid:'买家实际支付总额，含运费。',ship:'本单由卖方承担的实际邮费。',net:notes.net+' 例如实付 125 元，邮费 8 元，手续费 1 元，净收入 116 元。',sold:'已售出的数量，不含赠品。',orders:'同一次售出仅计一单。',groups:'该范围内的库存汇总行数。',unit:'本批购入总成本 ÷ 原购入数量。',total:'本批原始购入成本，含已售部分。',left:'本批尚未转出或售出的成本。'})
+function keys(z){
+ const f=displayFields(),custom=f.sections?.[z]
+ if(custom)return [...new Set([...defaults[z],...options(z)])].filter(k=>custom.includes(k))
+ if(!db.preferences?.display&&db.preferences?.showFinance!==false)return defaults[z]
+ if(z==='series'&&!f.series||z==='cat'&&!f.category)return []
+ return defaults[z].filter(k=>f[({cogs:'cost',unit:'cost',total:'cost',avg:'average'})[k]||k]!==false)
+}
+function flags(z){
+ const f=Object.fromEntries(keys(z).map(k=>[k,true]))
+ return {...f,cost:z==='order'||z==='preview'?f.cogs:f.cost,average:f.avg}
+}
+const help=k=>notes[k]?`<button class="tip" type="button" aria-label="${labels[k]||colsB[k]||'库存范围'}说明" data-tip="${esc(notes[k])}">ⓘ</button>`:''
+let tip
+function hide(){tip?.remove();tip=null}
+function explain(el){
+ hide();if(!el?.dataset.tip)return
+ tip=document.createElement('div');tip.className='explanation';tip.setAttribute('role','tooltip');tip.textContent=el.dataset.tip;
+ (el.closest('dialog')||document.body).append(tip)
+ const r=el.getBoundingClientRect()
+ tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-10,r.left-20))+'px'
+ tip.style.top=(r.bottom+tip.offsetHeight+12>innerHeight?r.top-tip.offsetHeight-4:r.bottom+4)+'px'
+}
+for(const e of ['focusin','click','pointerover'])document.addEventListener(e,ev=>{if(ev.target.matches('[data-tip]'))explain(ev.target);else if(e!=='pointerover')hide()},true)
+document.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'&&e.target.matches('[data-tip]'))hide()})
+document.addEventListener('scroll',hide,true)
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&tip){e.preventDefault();hide()}})
+function settings(){
+ const f=displayFields()
+ accountPanel('显示设置',`<form id="viewSettings">
+ <div>默认库存范围${help('scope')}<select name="scope">${Object.entries(stockScopes).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+ ${Object.entries({...zones,csv:'普通 CSV 导出'}).map(([z,title])=>`<section data-zone="${z}"><div class="zhead"><b>${title}</b>
+ <button type="button" data-set="all">全选</button><button type="button" data-set="none">全部隐藏</button><button type="button" data-set="default">恢复默认</button></div>
+ <div class="zchecks">${(z==='csv'?Object.keys(financeLabels):options(z)).map(k=>`<div><label><input type="checkbox" name="${z}" value="${k}" ${(z==='csv'?f[k]:keys(z).includes(k))?'checked':''}>${(z==='csv'?financeLabels[k]:labels[k]||colsB[k])}</label>${help(k)}</div>`).join('')}</div></section>`).join('')}
+ <small>页面、普通导出各自独立。净收入导出含实付、邮费及手续费。完整备份和分享范围不受影响。</small>
+ <div class="zfoot"><button type="button" id="cancelView">取消</button><button class="primary">保存设置</button></div></form>`)
+ const form=$('#viewSettings')
+ form.elements.scope.value=f.scope
+ $('#cancelView').onclick=()=>accountDialog.close()
+ form.onclick=e=>{
+  const op=e.target.dataset.set;if(!op)return
+  for(const el of e.target.closest('section').querySelectorAll('input'))el.checked=op==='all'||op==='default'&&(el.name==='csv'?['category','series','net'].includes(el.value):defaults[el.name].includes(el.value))
+ }
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  const data=new FormData(form),sections=Object.fromEntries(Object.keys(zones).map(z=>[z,data.getAll(z)]))
+  const display={sections,scope:data.get('scope')}
+  for(const k of Object.keys(financeLabels))display[k]=data.getAll('csv').includes(k)
+  e.submitter.disabled=true
+  try{
+   await accountRequest('preferences',{expected_account_id:me.id,entryMode:db.preferences?.entryMode==='simple'?'simple':'detailed',display,showFinance:db.preferences?.showFinance===true})
+   $('#stockScope').value=display.scope;accountDialog.close();await load();toast('显示设置已保存')
+  }catch(err){$('#accountError').textContent=err.message}finally{e.submitter.disabled=false}
+ }
+}
+function summary(items){
+ const x=financeTotals(db,items),ids=items&&new Set(items.flatMap(i=>i.source_ids||[i.id]))
+ const sales=db.sales.filter(s=>!ids||ids.has(s.item_id))
+ const held=db.batches.reduce((n,b)=>n+(!b.deletion&&b.reserved&&(!ids||ids.has(b.item_id))?b.remaining:0),0)
+ return {...x,...lineFigures(db,sales),pending:x.pending,giftPending:x.giftPending,held,available:x.qty-held,groups:(db.inventory_summaries||db.items).filter(g=>!ids||(g.source_ids||[g.id]).some(id=>ids.has(id))).length,avg:x.average,profit:x.profit,after:x.after,gift:x.gift}
+}
+function value(x,k){
+ const v=x[k],signed=['profit','after'].includes(k)
+ if(['qty','sold','held','available','groups','orders'].includes(k))return v
+ if((k==='cost'&&x.unknown===x.qty&&x.qty)||(k==='avg'&&x.unknown))return '待补'
+ const pending=k==='cost'?x.unknown:k==='gift'?x.giftPending:k==='after'?x.pending+x.giftPending:signed||k==='cogs'?x.pending:0
+ return v==null?'—':`<span class="${signed?v<0?'loss':'gain':''}">${signed&&v>0?'+':''}${yuan(v)}</span>${pending?'<small>已知部分 · '+pending+(k==='cost'?' 张待补':' 笔待核算')+'</small>':''}`
+}
+function strip(z,x){return keys(z).map(k=>`<span>${labels[k]} <span>${value(x,k)}</span></span>`).join('')}
+function overview(items){
+ $('#stockScope').hidden=view!=='stock'
+ const x=summary()
+ const filtered=['#category','#search','#seriesFilter','#roleFilter','#status'].some(s=>$(s).value)||view==='stock'&&$('#stockScope').value!=='all'
+ $('#stats').innerHTML=(keys('home').length?'<h2>Overview</h2>':'')+keys('home').map(k=>`<div class="stat"><span>${labels[k]}${help(k)}</span><strong>${value(x,k)}</strong></div>`).join('')+
+ (filtered?`<div class="zstrip">当前筛选 · ${items.length} 款 ${strip('home',summary(items))}</div>`:'')
+}
+function series(rows,name){
+ const cols=keys('series'),x=rows&&summary(cumulativeGroup('series',rows[0]))
+ return `<div class="zseries ${x?'':'zheader'}" style="--cols:${cols.length||1}"><b>${x?esc(name):'系列名称'}</b>${cols.map(k=>`<span>${x?'<small>'+labels[k]+'</small>'+value(x,k):labels[k]}</span>`).join('')}<span class="expandText"></span></div>`
+}
+function category(rows){return `<div class="zstrip">${strip('cat',summary(cumulativeGroup('category',rows[0])))}</div>${series()}`}
+return {keys,flags,help,settings,overview,category,series,value,labels:{...labels,...colsB}}
+})()
+function stockSettings(){panels.settings()}
+function renderFigures(items){panels.overview(items)}
+
+
+;(()=>{
+ const nav=$('aside nav'),link=(url)=>Object.assign(document.createElement('a'),{href:url})
+ const nodes=[...nav.querySelectorAll('[data-view]'),link('/pools?history=1'),giftButton,libraryButton,textEntry,link('/inventory-share'),settingsButton,accountButton]
+ const titles=['我的库存','售出记录','入库记录','赠品仓库','卡池中心','文字录入','分享管理','显示设置','账号设置']
+ nodes.forEach((el,i)=>{
+  el.dataset.symbol=['▦','↗','↙','♧','▤','✎','⇄','☷','◎'][i]
+  el.textContent=titles[i]
+  el.classList.add('nav-link')
+ })
+ nav.replaceChildren(...nodes)
+ const menu=document.createElement('button')
+ menu.id='slideNav';menu.textContent='☰ 菜单';menu.setAttribute('aria-expanded','false')
+ nav.before(menu)
+ function show(open){nav.classList.toggle('showNav',open);menu.setAttribute('aria-expanded',String(open))}
+ menu.onclick=()=>show(!nav.classList.contains('showNav'))
+ document.addEventListener('click',e=>{if(!menu.contains(e.target))show(false)})
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')show(false)})
+})()
+
+
+document.addEventListener('click',async e=>{
+ if(!e.target.closest('#standardRoles'))return
+ try{
+  const {roles,version}=await accountRequest('standard-roles')
+  accountPanel('CP 标准名称与别名',`<p>按固定组合编号同步公共卡池的显示和搜索。旧称继续可搜，私人卡池和采购原始记录保留。</p>
+   <label>组合<select id="standardChoice">${roles.map((r,i)=>`<option value="${i}">${esc(r.name)} · ${r.count} 组</option>`).join('')}</select></label>
+   <label>标准显示名 <span class="loss">*</span><input required maxlength="60" id="standardName"></label>
+   <label>新增别名（逗号分隔）<input id="standardAliases"></label><p id="existingAliases"></p>
+   <div id="standardImpact"></div><button id="standardPreview">预览影响</button>
+   <button class="primary" id="standardSave" hidden>确认保存</button>`)
+  const choice=$('#standardChoice'),name=$('#standardName'),aliases=$('#standardAliases'),impact=$('#standardImpact'),save=$('#standardSave'),review=$('#standardPreview')
+  let data,revision=0
+  function reset(){revision++;save.hidden=true;impact.textContent='';$('#accountError').textContent=''}
+  choice.onchange=()=>{reset();const r=roles[choice.value];name.value=r.name;aliases.value='';$('#existingAliases').textContent='保留别名 · '+r.aliases.join(' / ')}
+  choice.onchange();name.oninput=aliases.oninput=reset
+  review.onclick=async()=>{
+   reset();if(!name.reportValidity())return
+   const v=revision
+   data={expected_account_id:me.id,id:roles[choice.value].id,name:name.value,aliases:aliases.value.split(/[,，、]/),version}
+   try{
+    const p=await accountRequest('standard-roles',{...data,preview:true})
+    if(v!==revision)return
+    impact.textContent=p.old+' → '+p.name+'，影响 '+p.count+' 个关联组合。'+p.pools.join('、')
+    data.confirm=JSON.stringify(p);save.hidden=false
+   }catch(err){$('#accountError').textContent=err.message}
+  }
+  save.onclick=async()=>{save.disabled=true;try{await accountRequest('standard-roles',data);accountDialog.close();await load();toast('已更新公共组合显示')}catch(err){$('#accountError').textContent=err.message}finally{save.disabled=false}}
+ }catch(err){toast(err.message)}
+})
+
+
+function bulkLineEditor(header){
+ const area=$('#lineEditor'),box=$('#bulktext')
+ const cols=header.split(',')
+ area.innerHTML=`<div class="lineInput">${cols.map(k=>{
+  const number=['数量','总成本'].includes(k)
+  return `<label>${k}${k==='总成本'?panels.help('total'):'<span class="loss"> *</span>'}<input aria-label="${k}" ${number?'type="number" min="'+(k==='数量'?1:0)+'" step="'+(k==='数量'?1:0.01)+'"':'maxlength="150"'}></label>`
+ }).join('')}<button type="button">加入清单</button></div>`
+ area.querySelector('button').onclick=()=>{
+  const fields=[...area.querySelectorAll('input')]
+  for(const el of fields){
+   el.setCustomValidity(!el.value.trim()&&el!==fields.at(-1)?'请填写'+el.getAttribute('aria-label'):'')
+   el.oninput=()=>el.setCustomValidity('')
+   if(!el.reportValidity())return
+  }
+  if(box.value.trim()&&!box.value.startsWith(header+'\n')){$('#error').textContent='已有不同表头，请先完成原清单，或在下方直接按原表头补行。';return}
+  box.value=(box.value.trim()||header)+'\n'+fields.map(el=>'"'+el.value.trim().replaceAll('"','""')+'"').join(',')
+  box.dispatchEvent(new Event('input'))
+  fields.forEach(el=>{if(!['分类','系列','CP'].includes(el.getAttribute('aria-label')))el.value=''})
+  $('#error').textContent=''
+ }
+}

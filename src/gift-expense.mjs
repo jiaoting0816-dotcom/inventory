@@ -69,5 +69,14 @@ export function displayPrefs(p){
  if(!p)return {};
  const keys=['cost','average','net','profit','after','gift','category','series'];
  check(keys.every(k=>typeof p[k]==='boolean')&&['all','stock','available','held','empty'].includes(p.scope),'显示设置无效');
- return {display:Object.fromEntries([...keys,'scope'].map(k=>[k,p[k]]))};
+ const display=Object.fromEntries([...keys,'scope'].map(k=>[k,p[k]]));
+ if(p.sections){
+  display.sections={};
+  for(const name of ['home','cat','series','detail','batch','preview','order']){
+   const cols=p.sections[name];
+   check(Array.isArray(cols)&&cols.length<=20&&cols.every(x=>typeof x==='string'&&/^[a-z]{1,12}$/.test(x)),'显示栏目无效');
+   display.sections[name]=[...new Set(cols)];
+  }
+ }
+ return {display};
 }

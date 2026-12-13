@@ -2,7 +2,7 @@ import {imageCorrectionKey} from './catalog-images.mjs';
 import {sameRole} from './pool-identity.mjs';
 const names=i=>JSON.parse(i.members||'[]');
 const images=i=>JSON.parse(i.member_images||'{}');
-const product=i=>i.ip||i.name;
+const product=i=>i.original_ip||i.ip||i.name;
 export function sameStyle(a,b){
  if((String(a.pool_id||'').startsWith('private-')||String(b.pool_id||'').startsWith('private-'))&&a.pool_id!==b.pool_id)return false;
 
@@ -58,7 +58,7 @@ export function inventorySummaries(state,assets=[],verifiedImages=new Set()){
   if(!descriptors.size)for(const i of sources)for(const n of names(i))if(!cards.some(c=>c.name===n))cards.push({id:'legacy:'+n,name:n,legacy:true,image:images(i)[n]||'',batches:[]});
   const current=ordered.map(i=>catalog.find(a=>linkedAsset(i,a))).find(Boolean);
   const labels=current?displayLabels(primary,current):{};
-  return {...primary,...labels,source_ids:ids,source_names:sources.map(i=>i.name),cards,batches:cards.flatMap(c=>c.batches),pending_count:cards.filter(c=>c.pending).reduce((n,c)=>n+c.batches.reduce((n,b)=>n+b.remaining,0),0),members:JSON.stringify(cards.map(c=>c.name)),member_images:JSON.stringify(Object.fromEntries(cards.map(c=>[c.name,c.image])))};
+  return {...primary,...labels,search_aliases:current?.search_aliases||[],source_ids:ids,source_names:sources.map(i=>i.name),cards,batches:cards.flatMap(c=>c.batches),pending_count:cards.filter(c=>c.pending).reduce((n,c)=>n+c.batches.reduce((n,b)=>n+b.remaining,0),0),members:JSON.stringify(cards.map(c=>c.name)),member_images:JSON.stringify(Object.fromEntries(cards.map(c=>[c.name,c.image])))};
  });
 }
 export function extendStyle(item,asset){

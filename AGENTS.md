@@ -11,3 +11,5 @@
 库存分享、跨来源售出、目录校对任务见 docs/INVENTORY-SHARING-REVISION.md。分享只读投影并逐请求查授权，图片证据和生产快照私存。
 
 分期开发与验收边界见 docs/P0-P2.md。
+
+库存导航、显示分区、销售手续费、赠品选择和标准名称见 docs/STOCK-NAVIGATION.md。

@@ -105,3 +105,75 @@ function giftForm(action,id){
  $('#giftBack').onclick=giftPanel;const key=crypto.randomUUID();$('#giftForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const data=Object.fromEntries(new FormData(e.target));await accountRequest('gift-move',{...data,action,request_key:key});await load();giftPanel();toast('赠品变更已保存')}catch(err){$('#accountError').textContent=err.message;b.disabled=false}};
 }
 const giftButton=document.createElement('button');giftButton.textContent='赠品仓库';giftButton.onclick=giftPanel;document.querySelector('nav').append(giftButton);
+
+// Subtract the sale first, using the same FIFO sequence as the server preview.
+function orderPicker(root,current,entries){
+ const choices=[],selected=new Map(),area=root.closest('fieldset')
+ for(const g of db.inventory_summaries||[])for(const c of g.cards){
+  const batches=c.batches.filter(b=>b.remaining&&!b.reserved&&!b.deletion).sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id)
+  if(batches.length)choices.push({g,c,batches,label:[g.series,window.roleDisplay?.displayRole(g.ip)||g.ip,c.name].join(' · ')})
+ }
+ root.innerHTML='<div class="gfilters"><select aria-label="赠品分类"></select><select aria-label="赠品卡池"></select><select aria-label="赠品组合或成员"></select><input aria-label="赠品搜索" type="search" placeholder="跨池搜索系列、CP 或成员"></div><div class="gpicks"></div><div class="gchosen"></div><strong role="status"></strong>'
+ const [cat,pool,role]=root.querySelectorAll('select'),search=root.querySelector('input')
+ const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option>${esc(x)}</option>`).join('');el.value=v||''}
+ opts(cat,'全部分类',choices.map(x=>x.g.category),current?.category)
+ function filters(start){
+  const list=choices.filter(x=>!cat.value||x.g.category===cat.value)
+  if(start!==pool)opts(pool,'全部卡池',list.map(x=>x.g.series),start===true?current?.series:'')
+  opts(role,'全部组合 / 成员',list.filter(x=>!pool.value||pool.value===x.g.series).flatMap(x=>[x.g.ip,x.c.name]))
+ }
+ filters(true)
+ const read=()=>[...selected].map(([i,qty])=>({item_id:choices[i].g.id,id:choices[i].c.id,qty:String(qty)}))
+ let defaulted=!!current
+ read.update=()=>{
+  const sold=new Map(),date=area.querySelector('[name=date],#newSaleDate').value
+  for(const el of area.querySelectorAll('[data-summary-sale],[data-sale-entry]')){
+   let n=+el.value;if(!Number.isSafeInteger(n)||n<=0)continue
+   const entry=entries[+(el.dataset.summarySale??el.dataset.saleEntry)]
+   if(!defaulted){
+    const item=db.items.find(i=>i.id===entry.item_id)
+    if(item){cat.value=item.category;filters();pool.value=item.series;filters(pool);defaulted=true}
+   }
+   const bs=entry.bs||choices.find(x=>x.c===entry.card)?.batches||[]
+   for(const b of bs)if(b.date<=date&&n){const q=Math.min(b.remaining,n);sold.set(b.id,q);n-=q}
+  }
+  let list='',picks='',sum=0,cost=0,known=true
+  const term=search.value.toLowerCase().trim(),show=panels.flags('preview').gift
+  choices.forEach(({g,c,batches,label},i)=>{
+   let max=0,left=selected.get(i)||0,amount=0,valid=true
+   for(const b of batches){
+    if(b.date>date)continue
+    const take=sold.get(b.id)||0,available=b.remaining-take
+    max+=available
+    if(!left||!available)continue
+    const q=Math.min(left,available),money=b.remaining_cost-Math.round(b.remaining_cost*take/b.remaining)
+    if(b.cost_known===false)valid=false
+    amount+=Math.round(money*q/available);left-=q
+   }
+   const n=selected.get(i)||0
+   const controls=`<button type="button" data-change="-1" data-i="${i}" ${!n?'disabled':''}>−</button><span>${n}</span><button type="button" data-change="1" data-i="${i}" ${n>=max?'disabled':''}>＋</button>`
+   if(n){
+    sum+=n;cost+=amount;known&&=valid&&!left
+    picks+=`<div><span>${esc(label)} ${left?'<b class="loss">数量不足</b>':show?costText(amount,valid):''}</span>${controls}<button type="button" data-change="0" data-i="${i}">移除</button></div>`
+   }
+   if(!max)return
+   if(term?![label,g.ip,window.roleDisplay?.roleSearch(g.ip),g.search_aliases].join(' ').toLowerCase().includes(term):cat.value&&cat.value!==g.category||pool.value&&pool.value!==g.series||role.value&&![g.ip,c.name].includes(role.value))return
+   list+=`<div>${c.image?`<img width="32" height="44" loading="lazy" src="${esc(c.image)}" alt="">`:''}<span>${esc(label)}<small>可赠 ${max}</small></span>${controls}</div>`
+  })
+  root.querySelector('.gpicks').innerHTML=list||'没有符合条件的可赠卡面'
+  root.querySelector('.gchosen').innerHTML=picks
+  root.querySelector('strong').textContent='已选 '+sum+' 张'+(show?' · 支出 '+costText(cost,known):'')
+  return {known,cost}
+ }
+ root.onclick=e=>{
+  const b=e.target.closest('[data-change]');if(!b)return
+  const i=+b.dataset.i,d=+b.dataset.change,n=d?(selected.get(i)||0)+d:0
+  if(n)selected.set(i,n);else selected.delete(i)
+  root.dispatchEvent(new Event('input',{bubbles:true}))
+ }
+ root.oninput=e=>{defaulted=true;if(e.target.tagName==='SELECT')search.value='';if([cat,pool].includes(e.target))filters(e.target)}
+ read.update();return read
+}
+function saleLiveGifts(f,g,profit){
+ return [f.gift?'赠品支出 '+costText(g.cost,g.known):'',f.after?'扣赠后利润 '+(g.known&&profit!=null?yuan(profit-g.cost):'待核算'):''].filter(Boolean).join(' · ')
+}

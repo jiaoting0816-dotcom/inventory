@@ -1,5 +1,6 @@
 import {imageCorrectionsFor} from './catalog-images.mjs';
 import {inventorySummaries,sameStyle} from './inventory-summary.mjs';
+import {roleConfig,displayAsset} from './standard-roles.mjs';
 import {publicAsset,assetImage} from './library.mjs';
 import {ownerPrivateAssets} from './private-pools.mjs';
 import {imageStore} from './images.mjs';
@@ -20,6 +21,7 @@ async function lookupStock(db,owner,payload){
   'member_images',(SELECT json_group_object(key,CASE WHEN value<>'' THEN 'present' ELSE '' END)
    FROM json_each(json_extract(payload,'$.member_images')))||''
  ) AS payload FROM shared_assets WHERE active=1 ORDER BY created_at,id`).all()).results.map(publicAsset);
+ if(db.prepare){const {config}=await roleConfig(db);assets.forEach((x,n)=>assets[n]=displayAsset(x,config))}
  assets.push(...await ownerPrivateAssets(db,owner));
  const pools=new Map(),itemsById=new Map(state.items.map(i=>[i.id,i]));
  const add=(key,series,anchor)=>{
@@ -37,7 +39,7 @@ async function lookupStock(db,owner,payload){
   for(const card of group.cards){
    const qty=card.batches.reduce((sum,b)=>sum+(!b.reserved?b.remaining:0),0);
    if(!qty)continue;
-   pool.cards.push({group:asset?.ip||group.ip,name:card.name||'普通款',qty,
+   pool.cards.push({aliases:asset?.private_pool_id?[]:asset?.search_aliases||[],group:asset?.ip||group.ip,name:card.name||'普通款',qty,
     image:card.image||(!card.name?group.image:''),id:await hash(JSON.stringify([owner,group.id,card.id]))});
   }
  }
@@ -52,7 +54,7 @@ export function allowedStock(pools,grant){
 
 function stockView(pools,owner){
  return pools.filter(p=>p.cards.length).map(p=>({series:p.series,cards:p.cards.map(c=>({
-  group:c.group,name:c.name,qty:c.qty,image:c.image?'/api/inventory-share/image/'+owner+'/'+c.id:''
+  group:c.group,aliases:c.aliases,name:c.name,qty:c.qty,image:c.image?'/api/inventory-share/image/'+owner+'/'+c.id:''
  }))}));
 }
 

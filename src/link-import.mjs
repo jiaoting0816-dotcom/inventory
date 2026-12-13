@@ -5,7 +5,8 @@ import {collectionURL,readPublicJSON,parseCards,mergeSource,imageURL,importCount
 import {imageStore} from './images.mjs';
 import {publicAsset,replaceSharedImages} from './library.mjs';
 import {validatePrivatePool,validId} from './private-pools.mjs';
-import {roleIdentity,poolIdentity} from './pool-identity.mjs';
+import {standardId,displayAsset} from './standard-roles.mjs';
+import {poolIdentity} from './pool-identity.mjs';
 const normalized=s=>String(s||'').trim().toLowerCase();
 const now=()=>new Date().toISOString();
 async function stable(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -13,7 +14,8 @@ const visible=r=>({id:r.id,revision:r.revision,updated_at:r.updated_at,...normal
 async function owned(db,a,id){const r=await db.prepare('SELECT * FROM link_imports WHERE id=? AND owner_id=?').bind(id,a.id).first();if(!r)throw Object.assign(Error('未找到本人导入草稿'),{status:404});return r}
 async function save(db,row,p){const r=await db.prepare('UPDATE link_imports SET payload=?,revision=revision+1,updated_at=? WHERE id=? AND owner_id=? AND revision=?').bind(JSON.stringify(p),now(),row.id,row.owner_id,row.revision).run();if(!r.meta.changes)throw Object.assign(Error('草稿已在另一窗口更新，请重新读取；填写内容仍保留'),{status:409});return {id:row.id,revision:row.revision+1,...p}}
 export async function importGet(db,a,id){if(id)return visible(await owned(db,a,id));const r=await db.prepare('SELECT * FROM link_imports WHERE owner_id=? ORDER BY updated_at DESC').bind(a.id).all();return r.results.map(r=>{const p=visible(r);return {id:p.id,name:p.name,source_id:p.source_id,source_url:p.source_url,updated_at:p.updated_at,state:recordState(p),card_count:p.cards.length,confirmed_count:p.cards.filter(confirmed).length,saved:p.saved}})}
-export async function importPost(db,a,action,body){
+export async function importPost(db,a,action,body,config={roles:{}}){
+ const roleIdentity=value=>standardId(config,value);
  if(action==='open-public')return openPublic(db,a,body.asset_id);
  if(action==='start'){const source=collectionURL(body.url),id=await stable(a.id+':shii:'+source.id),p={source_id:source.id,source_url:source.url,pool_id:await stable(id+':pool'),category:'小卡',name:'',month:'',phase:'meta',cards:[],changes:[],source_count:null};const inserted=await db.prepare('INSERT OR IGNORE INTO link_imports(id,owner_id,source_id,payload,updated_at) VALUES(?,?,?,?,?)').bind(id,a.id,source.id,JSON.stringify(p),now()).run();return {...visible(await owned(db,a,id)),reused:inserted.meta.changes===0}}
  const row=await owned(db,a,body.id),p=normalizeReview(JSON.parse(row.payload));
@@ -23,7 +25,7 @@ export async function importPost(db,a,action,body){
  if(action==='read'){
   const assets=(await db.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);
   if(p.phase==='meta'){const meta=await readPublicJSON('meta'),c=meta.collections.find(c=>c.id===p.source_id&&!c.is_hidden);if(!c)throw Error('来源系列不存在或非公开系列');p.source_collection=c;p.artists=meta.artists;p.name||=c.name;p.month||=/^20\d\d-\d\d-\d\d$/.test(c.release_date||'')?c.release_date.slice(0,7):'';p.date_basis='源站 release_date 字段（活动日期线索，非确认发售日期）';p.phase='cards'}
-  else if(p.phase==='cards'){const all=await readPublicJSON('cards'),fresh=parseCards(p.source_collection,all,p.artists,assets);for(const c of fresh){c.id=await stable(p.pool_id+':'+c.source_id);c.group_id=await stable(p.pool_id+':group:'+roleIdentity(c.group));const raw=all.find(x=>x.id===c.source_id);try{c.source_image=imageURL(raw?.image_url)}catch(e){c.image_error=e.message}}const merged=mergeSource(p.cards,fresh);p.cards=merged.cards;p.changes=merged.changes;p.source_count=fresh.length;p.fetched_at=now();p.phase='image-index';delete p.artists}
+  else if(p.phase==='cards'){const all=await readPublicJSON('cards'),fresh=parseCards(p.source_collection,all,p.artists,assets.map(x=>displayAsset(x,config)));for(const c of fresh){c.id=await stable(p.pool_id+':'+c.source_id);c.group_id=await stable(p.pool_id+':group:'+roleIdentity(c.group));const raw=all.find(x=>x.id===c.source_id);try{c.source_image=imageURL(raw?.image_url)}catch(e){c.image_error=e.message}}const merged=mergeSource(p.cards,fresh);p.cards=merged.cards;p.changes=merged.changes;p.source_count=fresh.length;p.fetched_at=now();p.phase='image-index';delete p.artists}
   else if(p.phase==='image-index'){const index=await readPublicJSON('card-images'),map=new Map(index.map(i=>[i.id,i.image_url]));for(const c of p.cards){try{const url=imageURL(map.get(c.source_id)||c.latest_source?.source_image||c.source_image);if(!c.source_image)c.source_image=url;else if(url!==c.source_image)c.suggested_image=url}catch(e){c.image_error=e.message}if(!c.source_image)c.image_status='missing'}p.phase='images'}
   else throw Error('资料读取完成，请下载图片或保存');return save(db,row,p);
  }

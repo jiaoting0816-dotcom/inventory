@@ -7,24 +7,6 @@ function displayFields(){
 function scopeMatches(m){
  return view!=='stock'||({all:true,stock:m.left>0,available:m.available>0,held:m.left>0&&!m.available,empty:m.left===0})[$('#stockScope').value];
 }
-function stockSettings(){
- const f=displayFields();
- accountPanel('录入与显示设置',`<form id="viewSettings">
- <label>默认录入方式<select name="entryMode"><option value="simple">简易录入</option><option value="detailed">详细录入</option></select></label>
- <label>默认库存范围 <span title="主库存包含可售和自留，不含赠品">ⓘ</span><select name="scope">${Object.entries(stockScopes).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
- <p class="hint">主库存＝可售＋自留，不含赠品。显示选项影响统计和普通 CSV，不改变计算、完整备份或分享权限。</p>
- <div class="p1-checks">${Object.entries(financeLabels).map(([k,v])=>`<label class="check-line"><input type="checkbox" name="${k}" ${f[k]?'checked':''}>${v}</label>`).join('')}</div>
- <button class="primary">保存设置</button></form>`);
- const form=$('#viewSettings'),els=form.elements;
- els.entryMode.value=db.preferences?.entryMode==='simple'?'simple':'detailed';els.scope.value=f.scope;
- form.onsubmit=async e=>{
-  e.preventDefault();const display={scope:els.scope.value};
-  for(const k of Object.keys(financeLabels))display[k]=els[k].checked;
-  try{await accountRequest('preferences',{expected_account_id:me.id,entryMode:els.entryMode.value,display,showFinance:['cost','average','profit','gift','after'].some(k=>display[k])});
-   $('#stockScope').value=display.scope;accountDialog.close();await load();toast('显示设置已保存');
-  }catch(e){$('#accountError').textContent=e.message}
- };
-}
 // Each line already owns its share of shipping. Gifts belong to the source card's category.
 function financeTotals(state,items){
  const ids=items?new Set(items.flatMap(i=>i.source_ids||[i.id])):null;
@@ -61,14 +43,8 @@ function compactFigures(items,key){
  const label=key?(key==='category'?'分类累计':'系列累计'):'';
  return '<div class="p1-figures">'+label+financialFigures(scope).map(([l,v,h])=>`<span>${l} <b>${v}</b>${h.includes('已')?' · '+h:''}</span>`).join('')+'</div>';
 }
-function renderFigures(items){
- for(const k of ['cost','average','net','profit'])document.body.classList.toggle('p1-hide-'+k,!displayFields()[k]);
- $('#stockScope').hidden=view!=='stock';
- $('#stats').innerHTML='<b class="p1-wide">全部累计</b>'+financialFigures().map(([l,v,h])=>`<div class="stat"><span>${l}</span><strong>${v}</strong><small>${h}</small></div>`).join('')+
- (['#category','#search','#seriesFilter','#roleFilter','#status'].some(s=>$(s).value)||view==='stock'&&$('#stockScope').value!=='all'?'<div class="p1-wide">当前筛选 · '+items.length+' 款'+compactFigures(items)+'</div>':'');
-}
 function financialStockCost(i){
- const f=displayFields(),x=remainingCostSummary(metrics(i).b);
+ const f=panels.flags("detail"),x=remainingCostSummary(metrics(i).b);
  const none=x.pending&&!metrics(i).b.some(b=>!b.deletion&&b.remaining&&b.cost_known!==false);
  return (f.cost?none?'待补':(x.pending?'已记录 ':'')+yuan(x.known)+(x.pending?'<small>部分成本待补</small>':''):'')+
  (f.average?'<small>平均 '+(x.pending?'待核算':x.qty?yuan(x.average)+'/张':'—')+'</small>':'');
@@ -81,13 +57,13 @@ function salesBySeries(lines){
   const refs=db.allocations.filter(a=>a.sale_id===r.id).map(a=>a.batch_id);
   const card=summaryFor(r.item_id)?.cards.find(c=>c.batches.some(b=>refs.includes(b.id)));
   series.get(key).push(`<div class="p1-sale-line"><b>${esc(window.roleDisplay?.displayRole(i?.ip)||i?.ip)} · ${esc(card?.name||r.member||i?.name)} × ${r.qty}</b>
-   <span>${displayFields().net?'净收 '+yuan(r.revenue):''} ${saleAmounts(r)}</span>
+   <span>${panels.flags('order').net?'净收 '+yuan(r.revenue):''} ${saleAmounts(r)}</span>
    <button data-detail="${r.item_id}">采购批次 ${refs.map(n=>'#'+n).join(' / ')}</button></div>${r.note?'<small>'+esc(r.note)+'</small>':''}`);
  }
  const gifts=(db.gifts||[]).filter(g=>g.kind==='order'&&g.sent&&g.order_id===lines[0].order_id);
  const after=afterGifts(wholeOrder(lines),gifts);
  return (after?'<p class="p1-figures">整单'+after+'</p>':'')+[...series].map(([name,html])=>'<h4>'+esc(name)+'</h4>'+html.join('')).join('')+
- gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${displayFields().gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('');
+ gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('');
 }
 function csvRows(items){
  const f=displayFields(),rows=[];
@@ -98,10 +74,10 @@ function csvRows(items){
    rows.push([i.name,i.category,i.series,i.ip,memberSummary(i),m.qty,m.left,...(f.cost?[x.pending?'部分成本待补':(x.known/100).toFixed(2)]:[]),...(f.average?[x.pending?'待核算':x.qty?(x.average/100).toFixed(2):'']:[]),m.status]);
   }
  }else{
-  rows.push(['订单','系列','组合','成员版本','日期','数量',...(f.net?['净收入']:[]),...(f.cost?['已售成本']:[]),...(f.profit?['销售利润']:[]),'备注']);
+  rows.push(['订单','系列','组合','成员版本','日期','数量',...(f.net?['分摊实付','分摊邮费','分摊手续费','净收入']:[]),...(f.cost?['已售成本']:[]),...(f.profit?['销售利润']:[]),'备注']);
   for(const s of db.sales){
    const i=items.find(i=>i.id===s.item_id);if(!i)continue;
-   rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?[(s.revenue/100).toFixed(2)]:[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),s.note]);
+   rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?['paid','ship','fee','net'].map(k=>(lineFigures(db,[s])[k]/100).toFixed(2)):[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),s.note]);
   }
  }
  const add=(label,group)=>rows.push([label,...financialFigures(group).map(([name,value,h])=>name+' '+value+' '+h)]);
@@ -119,11 +95,11 @@ function csvRows(items){
 // Per-line cost and profit are independent preferences. Order deductions use
 // the entire order even when the sale list is filtered to just one series.
 function saleAmounts(s){
- const f=displayFields();
+ const f=typeof panels==='undefined'?displayFields():panels.flags('order');
  return [f.cost?'已售成本 '+costText(s.cost,s.cost_known!==false):'',f.profit?'销售利润 '+profitText(s):''].filter(Boolean).join(' · ');
 }
 function afterGifts(lines,gifts){
- if(!displayFields().after)return '';
+ if(!(typeof panels==='undefined'?displayFields():panels.flags('order')).after)return '';
  if(lines.some(s=>s.cost_known===false)||gifts.some(g=>g.cost_known===false||g.known===false))return '扣赠后利润待核算';
  const profit=lines.reduce((n,s)=>n+s.revenue-s.cost,0);
  return '扣赠后利润 '+yuan(profit-gifts.reduce((n,g)=>n+(g.sent_cost??g.cost),0));
@@ -136,4 +112,41 @@ function saleSeries(lines){
 }
 function giftExpenseText(label,amount,known){
  return displayFields().gift?label+costText(amount,known):'';
+}
+
+// Order-level charges are apportioned for display only. The saved net line remains authoritative.
+function lineFigures(state,lines){
+ let paid=0,ship=0,fee=0,cogs=0,net=0,pending=0,gift=0,giftPending=0
+ const chosen=new Set(lines.map(s=>s.id)),orders=new Set(),byOrder=new Map()
+ for(const s of state.sales){
+  if(!s.order_id)continue
+  if(!byOrder.has(s.order_id))byOrder.set(s.order_id,[])
+  byOrder.get(s.order_id).push(s)
+ }
+ for(const s of lines){
+  orders.add(s.order_id||'s'+s.id);net+=s.revenue
+  if(s.cost_known===false)pending++;else cogs+=s.cost||0
+ }
+ for(const o of state.orders||[]){
+  if(!orders.has(o.id))continue
+  const all=byOrder.get(o.id).sort((a,b)=>a.id-b.id),total=all.reduce((n,s)=>n+s.qty,0)
+  const gifts=(state.gifts||[]).filter(g=>g.kind==='order'&&g.order_id===o.id&&g.sent)
+  if(gifts.some(g=>g.cost_known===false))giftPending++
+  const expense=gifts.reduce((n,g)=>n+g.sent_cost,0)
+  let n=0
+  for(const s of all){
+   const portion=v=>Math.round((v||0)*(n+s.qty)/total)-Math.round((v||0)*n/total)
+   if(chosen.has(s.id)){ship+=portion(o.shipping);fee+=portion(o.fee);gift+=portion(expense)}
+   n+=s.qty
+  }
+ }
+ paid=net+ship+fee
+ return {paid,ship,fee,cogs,net,gift,giftPending,orders:orders.size,profit:pending?null:net-cogs,after:pending||giftPending?null:net-cogs-gift,pending}
+}
+function orderValues(lines){
+ const x=lineFigures(db,lines)
+ return panels.keys('order').map(k=>panels.labels[k]+' '+(x[k]==null||k==='cogs'&&x.pending||k==='gift'&&x.giftPending?'待核算':yuan(x[k]))).join(' · ')
+}
+function feeField(value=0,id='saleFee'){
+ return `<label>平台手续费（元）${panels.help('fee')}<input id="${id}" name="fee" aria-label="平台手续费（元）" type="number" min="0" step=".01" value="${(value/100).toFixed(2)}"></label>`
 }

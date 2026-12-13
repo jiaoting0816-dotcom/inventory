@@ -34,5 +34,5 @@ export function planSummarySale(state, request, assets) {
   }
   if (remaining) throw Error(card.name+'：所选日期可售库存不足');
  }
- return {rows:[...rows.values()],token:JSON.stringify([snapshot,request.cards,request.date,request.gross,request.shipping,request.note])};
+ return {rows:[...rows.values()],token:JSON.stringify([snapshot,request.cards,request.date,request.gross,request.shipping,request.fee||'0',request.note])};
 }

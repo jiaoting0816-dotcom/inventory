@@ -89,7 +89,7 @@ async function view(){
   const query=root.querySelector('#viewSearch').value.trim().toLowerCase();
   root.querySelector('#sharedCards').innerHTML=result.pools.map((p,n)=>{
    if(pool!==''&&+pool!==n)return '';
-   const cards=p.cards.filter(c=>[p.series,c.group,c.name,displayRole(c.group),roleSearch(c.group)].join(' ').toLowerCase().includes(query))
+   const cards=p.cards.filter(c=>[p.series,c.group,c.name,...(c.aliases||[]),displayRole(c.group),roleSearch(c.group)].join(' ').toLowerCase().includes(query))
     .sort((a,b)=>roleRank(a.group)-roleRank(b.group));
    if(!cards.length)return '';
    return `<section class="panel"><h2>${esc(p.series)}</h2><div class="share-card-grid">
