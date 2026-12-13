@@ -18,19 +18,26 @@ function financeTotals(state,items){
  }
  for(const s of state.sales)if(include(s)){
   net+=s.revenue;sold+=s.qty;
-  if(s.cost_known===false)pending.add(s.order_id||'s'+s.id);else profit+=s.revenue-s.cost;
+  if(s.unassigned||s.cost_known===false)pending.add(s.order_id||'s'+s.id);else profit+=s.revenue-s.cost;
  }
  for(const g of state.gifts||[])if(include(g)&&g.sent){
   if(g.cost_known===false)giftPending++;else gift+=g.sent_cost;
  }
- return {qty,cost,unknown,net,sold,profit,pending:pending.size,gift,giftPending,after:profit-gift,average:qty&&!unknown?cost/qty:null};
+ let awaiting=0;
+ for(const o of state.orders||[])if(o.allocation_pending){
+  const lines=state.sales.filter(s=>s.order_id===o.id);
+  if(lines.length&&lines.every(include))net+=o.gross-o.shipping-(o.fee||0);
+  else if(lines.some(include))awaiting++;
+ }
+ return {awaiting,qty,cost,unknown,net,sold,profit,pending:pending.size,gift,giftPending,after:profit-gift,average:qty&&!unknown?cost/qty:null};
 }
 function financialFigures(items){
  const x=financeTotals(db,items),f=displayFields();
  const labels={qty:'主库存',...financeLabels};
- const pending={cost:x.unknown&&x.unknown<x.qty?'部分待补':'',profit:x.pending,gift:x.giftPending,after:x.pending+x.giftPending};
+ const pending={net:x.awaiting,cost:x.unknown&&x.unknown<x.qty?'部分待补':'',profit:x.pending,gift:x.giftPending,after:x.pending+x.giftPending};
  return ['qty','cost','average','net','profit','gift','after'].filter(k=>k==='qty'||f[k]).map(k=>{
   const partial=pending[k];
+  if(k==='net'&&x.awaiting)return [labels[k],'待分摊',x.awaiting+' 笔待分摊'];
   return [labels[k],k==='qty'?x.qty+' 张':k==='cost'&&x.unknown&&x.unknown===x.qty?'待补':x[k]===null?(x.unknown?'待核算':'—'):yuan(x[k]),partial?(k==='cost'?'已记录 · '+partial:'已核算 · '+partial+' 笔待核算'):k==='net'?'售出 '+x.sold+' 张':k==='qty'?'可售 + 自留':k==='average'?'按剩余数量加权':k==='after'?'扣除已记录的赠送支出':''];
  });
 }
@@ -57,7 +64,7 @@ function salesBySeries(lines){
   const refs=db.allocations.filter(a=>a.sale_id===r.id).map(a=>a.batch_id);
   const card=summaryFor(r.item_id)?.cards.find(c=>c.batches.some(b=>refs.includes(b.id)));
   series.get(key).push(`<div class="p1-sale-line"><b>${esc(window.roleDisplay?.displayRole(i?.ip)||i?.ip)} · ${esc(card?.name||r.member||i?.name)} × ${r.qty}</b>
-   <span>${panels.flags('order').net?'净收 '+yuan(r.revenue):''} ${saleAmounts(r)}</span>
+   <span>${panels.flags('order').net?'净收 '+(r.unassigned?'待分摊':yuan(r.revenue))+(r.ratio!=null&&panels.flags('order').cost?' · 占比 '+(r.ratio*100).toFixed(2)+'%':''):''} ${saleAmounts(r)}</span>
    <button data-detail="${r.item_id}">采购批次 ${refs.map(n=>'#'+n).join(' / ')}</button></div>${r.note?'<small>'+esc(r.note)+'</small>':''}`);
  }
  const gifts=(db.gifts||[]).filter(g=>g.kind==='order'&&g.sent&&g.order_id===lines[0].order_id);
@@ -77,7 +84,7 @@ function csvRows(items){
   rows.push(['订单','系列','组合','成员版本','日期','数量',...(f.net?['分摊实付','分摊邮费','分摊手续费','净收入']:[]),...(f.cost?['已售成本']:[]),...(f.profit?['销售利润']:[]),'备注']);
   for(const s of db.sales){
    const i=items.find(i=>i.id===s.item_id);if(!i)continue;
-   rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?['paid','ship','fee','net'].map(k=>(lineFigures(db,[s])[k]/100).toFixed(2)):[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),s.note]);
+   rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?['paid','ship','fee','net'].map(k=>s.unassigned?'待分摊':(lineFigures(db,[s])[k]/100).toFixed(2)):[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.unassigned||s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),s.note]);
   }
  }
  const add=(label,group)=>rows.push([label,...financialFigures(group).map(([name,value,h])=>name+' '+value+' '+h)]);
@@ -96,7 +103,7 @@ function csvRows(items){
 // the entire order even when the sale list is filtered to just one series.
 function saleAmounts(s){
  const f=typeof panels==='undefined'?displayFields():panels.flags('order');
- return [f.cost?'已售成本 '+costText(s.cost,s.cost_known!==false):'',f.profit?'销售利润 '+profitText(s):''].filter(Boolean).join(' · ');
+ return [f.cost?'已售成本 '+costText(s.cost,s.cost_known!==false):'',f.profit?'销售利润 '+(s.unassigned?'待核算':profitText(s)):''].filter(Boolean).join(' · ');
 }
 function afterGifts(lines,gifts){
  if(!(typeof panels==='undefined'?displayFields():panels.flags('order')).after)return '';
@@ -116,7 +123,7 @@ function giftExpenseText(label,amount,known){
 
 // Order-level charges are apportioned for display only. The saved net line remains authoritative.
 function lineFigures(state,lines){
- let paid=0,ship=0,fee=0,cogs=0,net=0,pending=0,gift=0,giftPending=0
+ let waiting=false,paid=0,ship=0,fee=0,cogs=0,net=0,pending=0,gift=0,giftPending=0
  const chosen=new Set(lines.map(s=>s.id)),orders=new Set(),byOrder=new Map()
  for(const s of state.sales){
   if(!s.order_id)continue
@@ -133,22 +140,33 @@ function lineFigures(state,lines){
   const gifts=(state.gifts||[]).filter(g=>g.kind==='order'&&g.order_id===o.id&&g.sent)
   if(gifts.some(g=>g.cost_known===false))giftPending++
   const expense=gifts.reduce((n,g)=>n+g.sent_cost,0)
+  if(o.allocation_pending){
+   if(all.every(x=>chosen.has(x.id))){
+    ship+=o.shipping;fee+=o.fee||0;gift+=expense
+   }else waiting=true
+   continue
+  }
   // Cover each saved negative net first. Split the remaining cost of delivery and
   // platform fees together, then assign postage within those cents. Rounding
   // the two charges independently can fabricate a negative buyer payment.
+  const byCost=o.allocation_rule==='sold-cost-v1'&&all.some(x=>x.cost>0)
+  const weight=byCost?all.reduce((n,x)=>n+x.cost,0):total
   const charges=(o.shipping||0)+(o.fee||0)
   const floor=all.reduce((a,s)=>a+Math.max(-s.revenue,0),0)
   const share=(amount,n,weight)=>weight?Number((BigInt(amount)*BigInt(n)+BigInt(Math.floor(weight/2)))/BigInt(weight)):0
   let n=0,allocated=0,postage=0
   for(const s of all){
-   const portion=v=>share(v,n+s.qty,total)-share(v,n,total)
+   const w=byCost?s.cost:s.qty
+   const portion=v=>share(v,n+w,weight)-share(v,n,weight)
    const charge=charges>=floor?Math.max(-s.revenue,0)+portion(charges-floor):portion(charges)
    allocated+=charge
    const next=share(o.shipping||0,allocated,charges),delivery=next-postage
    if(chosen.has(s.id)){ship+=delivery;fee+=charge-delivery;gift+=portion(expense)}
-   n+=s.qty;postage=next
+   n+=w;postage=next
   }
  }
+ if(waiting)return {paid:null,ship:null,fee:null,net:null,cogs,gift:null,giftPending,orders:orders.size,profit:null,after:null,pending,waiting}
+ for(const o of state.orders||[])if(orders.has(o.id)&&o.allocation_pending)net+=o.gross-o.shipping-(o.fee||0)
  paid=net+ship+fee
  return {paid,ship,fee,cogs,net,gift,giftPending,orders:orders.size,profit:pending?null:net-cogs,after:pending||giftPending?null:net-cogs-gift,pending}
 }

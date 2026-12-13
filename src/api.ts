@@ -22,6 +22,7 @@ import { env } from 'cloudflare:workers';
 import { mutate,previewBulkSale,previewSummarySale } from './inventory.mjs';
 import {purchaseHistory,planPurchase,purchaseResult} from './purchases.mjs';
 import {giftPlan} from './gift-expense.mjs';
+import {countCards} from './card-count.mjs';
 import {saleSources} from './summary-sale.mjs';
 import {isOwnerSetup,random,hash,passwordHash,same,credentials,emptyState,ownsImage,accountInfo,rateLimit,sessionAccount,newSession} from './accounts.mjs';
 
@@ -128,6 +129,11 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
   if(!saved.meta.changes){const latest=await d.prepare("SELECT payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();const p=latest&&purchaseResult(JSON.parse(latest.payload),input.request_key);return p?replay(p):json({error:'其他窗口已更新，本次未保存，请重新载入核对'},409)}
   return json({change:planned.change,saved:true});
  }
+ if(path==='count-cards'||path==='count-cards/preview'){
+  if(body.expected_account_id!==a.id)throw Error('账号已变化，请刷新');
+  body._assets=[...(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset),...await ownerPrivateAssets(d,a.id)];
+  if(path.endsWith('/preview'))return json(countCards(JSON.parse(a.payload),body,true));
+ }
  if(path==='adjust-group/preview'){
   const before=JSON.parse(a.payload),after=structuredClone(before);
   mutate(after,'adjust-group',body);
@@ -147,6 +153,10 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  if(['gift-expense','gift-expense/preview','reverse-loose'].includes(path)&&body.expected_account_id!==a.id)return json({error:'账号已改变，请重新登录'},409);
  if(path==='gift-expense'||path==='gift-expense/preview'||(path.startsWith('bulk-sale-new')&&body.gifts?.length)||path==='summary-sale'||path==='summary-sale/preview'){
   const current=JSON.parse(a.payload),ids=saleSources(current,body.item_id),items=current.items.filter(i=>ids.has(i.id));
+  if(path.startsWith('summary-sale')&&body.cross_pool){
+   if(body.expected_account_id!==a.id||!Array.isArray(body.cards)||body.cards.length>500)throw Error('请重新核对账号与卡面');
+   for(const c of body.cards)if(!ids.has(c.item_id))for(const id of saleSources(current,c.item_id)){ids.add(id);items.push(current.items.find(i=>i.id===id))}
+  }
   if(Array.isArray(body.gifts))for(const g of body.gifts.slice(0,100))for(const id of saleSources(current,g.item_id)){if(!ids.has(id)){ids.add(id);items.push(current.items.find(i=>i.id===id))}}
   const values=(key:string)=>JSON.stringify([...new Set(items.map(i=>i[key]).filter(Boolean))]);
   const rows=(await d.prepare(`SELECT * FROM shared_assets WHERE active=1 AND (id IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.series') IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.pool_id') IN (SELECT value FROM json_each(?)))`).bind(values('shared_id'),values('series'),values('pool_id')).all()).results;

@@ -30,7 +30,8 @@ export function previewBatchCorrection(s,r,internal=false){
  if(financial)distribute(b,total);
  for(const k of ['purchase_source','batch_name'])if(r[k]!==undefined)after[k]=r[k].trim();
  const sales=[...new Set(allocations.map(a=>a.sale_id))].map(id=>{const old=s.sales.find(x=>x.id===id),aa=s.allocations.filter(a=>a.sale_id===id);return {id,before_cost:old.cost,before_known:old.cost_known!==false,revenue:old.revenue,cost:aa.reduce((n,a)=>n+(allocations.find(x=>x.sale_id===id&&x.batch_id===a.batch_id)?.cost??a.cost),0),cost_known:aa.every(a=>ids.has(a.batch_id)?known:s.batches.find(x=>x.id===a.batch_id).cost_known!==false)}});
- const token=internal?null:JSON.stringify({b,as,gs,sales:s.sales.filter(x=>as.some(a=>a.sale_id===x.id)),related:s.batches.filter(x=>x.item_id===b.item_id)});
+ previewShares(s,sales);
+ const token=internal?null:JSON.stringify({b,as,gs,sales:s.sales.filter(x=>sales.some(a=>a.id===x.id)),related:s.batches.filter(x=>x.item_id===b.item_id)});
  return {token,before:structuredClone(b),after,batches,allocations,gifts,sales,financial};
 }
 export function correctBatch(state,r){
@@ -40,12 +41,14 @@ export function correctBatch(state,r){
  const s=structuredClone(state);applyCorrection(s,r,p);Object.assign(state,s);
 }
 // Internal only: the caller owns a disposable working copy and validated preview.
+import {previewShares,refreshAffected} from './order-cost.mjs';
 export function applyCorrection(s,r,p){
  const related_before=structuredClone(s.batches.filter(b=>p.batches.some(x=>x.id===b.id)));
  const at=new Date().toISOString();Object.assign(s.batches.find(b=>b.id===p.before.id),p.after,{updated_at:at,...(p.financial?{cost_updated_at:at}:{})});
  for(const b of p.batches)Object.assign(s.batches.find(x=>x.id===b.id),b,{cost_updated_at:at});
  for(const a of p.allocations)Object.assign(s.allocations.find(x=>x.batch_id===a.batch_id&&x.sale_id===a.sale_id),a);
  for(const g of p.gifts)Object.assign(s.gifts.find(x=>x.id===g.id),g);
- for(const x of p.sales)Object.assign(s.sales.find(a=>a.id===x.id),{cost:x.cost,cost_known:x.cost_known,cost_estimated:s.allocations.filter(a=>a.sale_id===x.id).some(a=>s.batches.find(b=>b.id===a.batch_id).cost_estimated)});
+ for(const x of p.sales)if(!x.share_only)Object.assign(s.sales.find(a=>a.id===x.id),{cost:x.cost,cost_known:x.cost_known,cost_estimated:s.allocations.filter(a=>a.sale_id===x.id).some(a=>s.batches.find(b=>b.id===a.batch_id).cost_estimated)});
+ if(p.financial)refreshAffected(s,p.sales);
  s.batch_corrections=[...(s.batch_corrections||[]),{key:r.request_key,at,item_id:p.before.item_id,batch_id:p.before.id,reason:r.reason.trim(),before:p.before,after:p.after,sales:p.sales,allocations:p.allocations,gifts:p.gifts,related_before,related_after:p.batches}];
 }

@@ -1,14 +1,15 @@
 const panels=(()=>{
 const labels={qty:'主库存',available:'可售数量',held:'自留数量',cost:'库存成本',avg:'平均单价',sold:'售出数量',orders:'订单数',paid:'买家实付',ship:'邮费',fee:'平台手续费',net:'净收入',cogs:'已售成本',profit:'销售利润',gift:'赠品支出',after:'扣赠后利润',groups:'组合数'}
 const notes={scope:'全部包含已售罄的卡。有库存包含可售和自留。有可售只看可售数量大于 0 的组合，仅自留只看全部自留的组合。赠品不计入主库存。',qty:'可售数量＋自留数量，不含赠品。',cost:'仍在手中的可售卡和自留卡的采购成本。',avg:'库存成本 ÷ 主库存数量。',fee:'平台从本单扣除的实际金额。未收费填 0，已经填写扣费后金额时请勿重复扣除。',net:'买家实付 − 邮费 − 平台手续费。尚未扣除已售卡的采购成本。',profit:'净收入 − 已售卡的采购成本。',gift:'随单赠品和转入散装赠品盒时已计入支出的成本。',after:'销售利润 − 赠品支出。',cogs:'按实际售出卡面对应的采购批次计算。',held:'本人保留的卡，仍计入库存成本。',available:'当前可以售出的数量，不含自留。'}
-const zones={home:'Overview',cat:'一级分类',series:'二级系列',detail:'卡面汇总',batch:'批次明细',preview:'售出预览',order:'售出记录'}
-const defaults={home:['qty','available','held','cost','sold','net','profit','after'],cat:['qty','cost','avg','profit'],series:['groups','qty','cost','avg','profit'],detail:['qty','available','held','cost','avg'],batch:['date','src','counts','unit','total'],order:['paid','ship','fee','net','profit'],preview:['net','cogs','profit','after'],scope:'全部'}
+const zones={home:'Overview',cat:'一级分类',series:'系列常驻',more:'系列展开',detail:'卡面汇总',batch:'批次明细',preview:'售出预览',order:'售出记录'}
+const defaults={home:['qty','available','held','cost','sold','net','profit','after'],cat:['qty','cost','avg','profit'],more:['held','sold','net','gift','after'],series:['groups','qty','cost','avg','profit','available'],detail:['qty','available','held','cost','avg'],batch:['date','src','counts','unit','total'],order:['paid','ship','fee','net','profit'],preview:['net','cogs','profit','after'],scope:'全部'}
 const colsB={date:'购入日期',src:'来源',counts:'入库 / 剩余',unit:'单价',total:'批次成本',left:'剩余成本'}
 const options=k=>k==='batch'?Object.keys(colsB):k==='order'?['paid','ship','fee','net','cogs','profit','gift','after']:k==='detail'?['qty','available','held','cost','avg']:k==='preview'?['net','cogs','profit','gift','after']:Object.keys(labels)
 
 Object.assign(notes,{scope:notes.scope+' 无库存包含售罄和全部转出的卡面。',paid:'买家实际支付总额，含运费。',ship:'本单由卖方承担的实际邮费。',net:notes.net+' 例如实付 125 元，邮费 8 元，手续费 1 元，净收入 116 元。',sold:'已售出的数量，不含赠品。',orders:'同一次售出仅计一单。',groups:'该范围内的库存汇总行数。',unit:'本批购入总成本 ÷ 原购入数量。',total:'本批原始购入成本，含已售部分。',left:'本批尚未转出或售出的成本。'})
 function keys(z){
  const f=displayFields(),custom=f.sections?.[z]
+ if(z==='more'&&!custom&&f.sections)return []
  if(custom)return [...new Set([...defaults[z],...options(z)])].filter(k=>custom.includes(k))
  if(!db.preferences?.display&&db.preferences?.showFinance!==false)return defaults[z]
  if(z==='series'&&!f.series||z==='cat'&&!f.category)return []
@@ -53,12 +54,19 @@ function settings(){
   for(const el of form.querySelectorAll('[data-zone]')){el.hidden=el.dataset.zone!==z;if(!el.hidden)current=el}
   count()
  }
- choose('home');form.onchange=count
+ function sync(){
+  if(['more','series'].includes(current.dataset.zone)){
+   const other=current.dataset.zone==='more'?'series':'more'
+   for(const el of current.querySelectorAll('input:checked'))form.querySelector('input[name='+other+'][value='+el.value+']').checked=false
+  }
+  count()
+ }
+ choose('home');form.onchange=sync
  form.onclick=e=>{
   if(e.target.dataset.panel)return choose(e.target.dataset.panel)
   const op=e.target.dataset.set;if(!op)return
   for(const el of current.querySelectorAll('input'))el.checked=op==='all'||op==='default'&&(el.name==='csv'?['category','series','net'].includes(el.value):defaults[el.name].includes(el.value))
-  count()
+  sync()
  }
  form.onsubmit=async e=>{
   e.preventDefault()
@@ -79,6 +87,7 @@ function summary(items){
  return {...x,...lineFigures(db,sales),pending:x.pending,giftPending:x.giftPending,held,available:x.qty-held,groups:(db.inventory_summaries||db.items).filter(g=>!ids||(g.source_ids||[g.id]).some(id=>ids.has(id))).length,avg:x.average,profit:x.profit,after:x.after,gift:x.gift}
 }
 function value(x,k){
+ if(x.waiting&&['paid','ship','fee','net'].includes(k))return '待分摊'
  const v=x[k],signed=['profit','after'].includes(k)
  if(['qty','sold','held','available','groups','orders'].includes(k))return v
  if((k==='cost'&&x.unknown===x.qty&&x.qty)||(k==='avg'&&x.unknown))return '待补'
@@ -94,11 +103,17 @@ function overview(items){
  (filtered?`<div class="zstrip">当前筛选 · ${items.length} 款 ${strip('home',summary(items))}</div>`:'')
 }
 function series(rows,name){
- const cols=keys('series'),x=rows&&summary(cumulativeGroup('series',rows[0]))
+ const cols=keys('series').slice(0,6),x=rows&&summary(cumulativeGroup('series',rows[0]))
  return `<div class="zseries ${x?'':'zheader'}" style="--cols:${cols.length||1}"><b>${x?esc(name):'系列名称'}</b>${cols.map(k=>`<span>${x?'<small>'+labels[k]+'</small>'+value(x,k):labels[k]}</span>`).join('')}<span class="expandText"></span></div>`
 }
 function category(rows){return `<div class="zstrip">${strip('cat',summary(cumulativeGroup('category',rows[0])))}</div>${series()}`}
-return {keys,flags,help,settings,overview,category,series,value,labels:{...labels,...colsB}}
+function extra(rows){
+ const pin=keys('series'),cols=[...new Set([...pin.slice(6),...keys('more')])].filter(k=>!pin.slice(0,6).includes(k))
+ if(!cols.length)return ''
+ const x=summary(cumulativeGroup('series',rows[0]))
+ return '<div class="dextra">'+cols.map(k=>'<div><small>'+labels[k]+'</small>'+value(x,k)+'</div>').join('')+'</div>'
+}
+return {keys,flags,help,settings,overview,category,series,extra,value,labels:{...labels,...colsB}}
 })()
 function stockSettings(){panels.settings()}
 function renderFigures(items){panels.overview(items)}

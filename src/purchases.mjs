@@ -85,7 +85,8 @@ export function planPurchase(state,r,assets=[]){
   changes.push({before:b,after:info(batch,s.items.find(i=>i.id===batch.item_id))});
  });
  check(changes.length,'没有实际变化，请返回修改');
- const saleInfo=(src,id)=>{const x=src.sales.find(a=>a.id===id);return {cost:x.cost_known===false?null:x.cost,profit:x.cost_known===false?null:x.revenue-x.cost,order:x.order_id||id}};
+ for(const x of s.sales)if(x.order_id&&s.orders.some(o=>o.id===x.order_id&&o.allocation_rule==='sold-cost-v1')&&s.sales.some(y=>orders.has(y.id)&&y.order_id===x.order_id))orders.add(x.id);
+ const saleInfo=(src,id)=>{const x=src.sales.find(a=>a.id===id);return {cost:x.cost_known===false?null:x.cost,profit:x.cost_known===false||x.unassigned?null:x.revenue-x.cost,order:x.order_id||id}};
  const impact=(ids,fn)=>[...new Set(ids)].map(id=>({id,before:fn(state,id),after:fn(s,id)}));
  const stock=(src,id)=>{const b=src.batches.find(x=>x.id===id);return b?{qty:b.remaining,reserved:!!b.reserved,cost:b.cost_known===false?null:b.remaining_cost}:null};
  const change={key:r.request_key,purchase:r.purchase,at,action:r.action,reason:r.reason.trim(),mode:revoke?undefined:r.mode,added,changes,orders:impact(orders,saleInfo),stock:impact([...changes.map(x=>(x.before||x.after).batch_id),...transfers],stock),gifts:impact(gifts,(src,id)=>{const g=src.gifts.find(x=>x.id===id);return g.cost_known===false?null:g.sent_cost+g.remaining_cost})};

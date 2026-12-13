@@ -1,4 +1,25 @@
-// Move the existing buttons so their original handlers and data remain intact.
-(()=>{const actions=document.querySelector('.actions');if(!actions)return;const buttons=[...actions.querySelectorAll('button')],wrap=document.createElement('div');wrap.className='inventory-action-menu';const trigger=document.createElement('button');trigger.type='button';trigger.className='primary action-menu-trigger';trigger.textContent='库存操作 ▾';trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls','inventoryActionPanel');const panel=document.createElement('div');panel.id='inventoryActionPanel';panel.className='action-menu-panel';panel.hidden=true;const groups=[['入库',['＋ 快速入库','批量入库','卡图包入库']],['销售与成本',['批量登记新销售','批量补销售金额','批量补录成本']],['分类管理',['分类管理','二级分类排序']],['分享',['分享库存']]];let used=new Set();for(const [title,labels]of groups){let section=document.createElement('section'),heading=document.createElement('h3');heading.textContent=title;section.append(heading);for(const label of labels){const b=buttons.find(b=>b.textContent.trim()===label);if(b){b.classList.remove('primary');section.append(b);used.add(b)}}panel.append(section)}for(const b of buttons)if(!used.has(b))panel.append(b);wrap.append(trigger,panel);actions.append(wrap);const close=()=>{panel.hidden=true;trigger.setAttribute('aria-expanded','false')};trigger.onclick=()=>{panel.hidden=!panel.hidden;trigger.setAttribute('aria-expanded',String(!panel.hidden))};panel.addEventListener('click',e=>{if(e.target.closest('button'))close()});document.addEventListener('click',e=>{if(!wrap.contains(e.target))close()});wrap.addEventListener('keydown',e=>{if(e.key==='Escape'){close();trigger.focus()}})})();
-
- document.querySelector('#shareInventory').onclick=()=>location.assign('/inventory-share');
+// Retain original elements and handlers, including import and account actions.
+(()=>{
+ const area=document.querySelector('.actions'),remaining=new Set(area.querySelectorAll('button'))
+ const take=label=>[...remaining].find(b=>b.textContent.includes(label))
+ const action=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b}
+ const menus=[]
+ function hide(){for(const [b,p] of menus){p.hidden=true;b.setAttribute('aria-expanded','false')}}
+ function menu(title,buttons,primary=false){
+  const box=document.createElement('div'),panel=document.createElement('div')
+  box.className='stock-dock';panel.className='stock-panel';panel.hidden=true
+  const trigger=action(title+' ▾',()=>{const reveal=panel.hidden;hide();panel.hidden=!reveal;trigger.setAttribute('aria-expanded',String(reveal))})
+  if(primary)trigger.className='primary'
+  trigger.setAttribute('aria-expanded','false')
+  for(const b of buttons.filter(Boolean)){b.classList.remove('primary');panel.append(b);remaining.delete(b)}
+  panel.onclick=hide;box.append(trigger,panel);area.append(box);menus.push([trigger,panel])
+ }
+ const pool=take('快速入库')
+ pool.textContent='卡池入库';pool.onclick=()=>location.assign('/pools')
+ area.append(action('显示设置',()=>panels.settings()))
+ menu('＋ 入库',[pool,action('快速手动入库',()=>openIntake(null,true)),action('文字录入',()=>location.assign('/text-intake')),take('批量入库'),take('卡图包')],true)
+ menu('库存管理',[...new Set([take('批量登记'),take('补录成本'),take('补销售'),take('分类管理'),take('二级分类排序'),...remaining])])
+ document.querySelector('#shareInventory').onclick=()=>location.assign('/inventory-share')
+ document.addEventListener('click',e=>{if(!e.target.closest('.stock-dock'))hide()})
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')hide()})
+})()

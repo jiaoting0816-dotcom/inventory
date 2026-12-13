@@ -13,3 +13,5 @@
 分期开发与验收边界见 docs/P0-P2.md。
 
 库存导航、显示分区、销售手续费、赠品选择和标准名称见 docs/STOCK-NAVIGATION.md。
+
+跨池订单、按成本分摊及指定批次盘点见 docs/CROSS-POOL.md。

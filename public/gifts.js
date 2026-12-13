@@ -113,7 +113,7 @@ function orderPicker(root,current,entries){
   const batches=c.batches.filter(b=>b.remaining&&!b.reserved&&!b.deletion).sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id)
   if(batches.length)choices.push({g,c,batches,label:[g.series,window.roleDisplay?.displayRole(g.ip)||g.ip,c.name].join(' · ')})
  }
- root.innerHTML='<div class="gfilters"><select aria-label="赠品分类"></select><select aria-label="赠品卡池"></select><select aria-label="赠品组合或成员"></select><input aria-label="赠品搜索" type="search" placeholder="跨池搜索系列、CP 或成员"></div><div class="gpicks"></div><div class="gchosen"></div><strong role="status"></strong>'
+ root.innerHTML='<div class="gfilters"><select aria-label="赠品分类"></select><select aria-label="赠品卡池"></select><select aria-label="赠品组合或成员"></select><input aria-label="赠品搜索" type="search" placeholder="当前范围内搜索"></div><div class="gpicks"></div><div class="gchosen"></div><strong role="status"></strong>'
  const [cat,pool,role]=root.querySelectorAll('select'),search=root.querySelector('input')
  const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option>${esc(x)}</option>`).join('');el.value=v||''}
  opts(cat,'全部分类',choices.map(x=>x.g.category),current?.category)
@@ -157,7 +157,7 @@ function orderPicker(root,current,entries){
     picks+=`<div><span>${esc(label)} ${left?'<b class="loss">数量不足</b>':show?costText(amount,valid):''}</span>${controls}<button type="button" data-change="0" data-i="${i}">移除</button></div>`
    }
    if(!max)return
-   if(term?![label,g.ip,window.roleDisplay?.roleSearch(g.ip),g.search_aliases].join(' ').toLowerCase().includes(term):cat.value&&cat.value!==g.category||pool.value&&pool.value!==g.series||role.value&&![g.ip,c.name].includes(role.value))return
+   if(term&&![label,g.ip,window.roleDisplay?.roleSearch(g.ip),g.search_aliases].join(' ').toLowerCase().includes(term)||cat.value&&cat.value!==g.category||pool.value&&pool.value!==g.series||role.value&&![g.ip,c.name].includes(role.value))return
    list+=`<div>${c.image?`<img width="32" height="44" loading="lazy" src="${esc(c.image)}" alt="">`:''}<span>${esc(label)}<small>可赠 ${max}</small></span>${controls}</div>`
   })
   root.querySelector('.gpicks').innerHTML=list||'没有符合条件的可赠卡面'
