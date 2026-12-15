@@ -105,3 +105,28 @@ body .sales-order-heading [data-edit-sale]{background:var(--deep);color:#fff}
 }
 #modal #detailInputs:has(.og-header) .detail-input-row label:has(.op-title) .op-title{display:none}
 @media(max-width:760px){#modal #detailInputs:has(.og-header) .detail-input-row label:has(.op-title) .op-title{display:flex}}
+@media(min-width:761px){
+ #modal:has(.detail-center){width:min(1160px,96vw);max-width:96vw}
+ #modal .detail-center .detail-top .summary-title{min-width:64px;white-space:nowrap}
+ #modal .detail-center:has(.mini-stock) .detail-top{grid-template-columns:minmax(68px,1.2fr) repeat(var(--dc),minmax(54px,1fr)) auto}
+ #modal .detail-center .detail-top:not(:has(.dc)){grid-template-columns:1fr auto}
+ #modal .detail-center table.lineHistory :is(td,th){padding-inline:6px}
+ #modal .detail-center table.lineHistory :is(td,th):nth-child(2){white-space:normal;overflow-wrap:anywhere}
+}
+@media(min-width:761px) and (max-width:1000px){
+ #modal.detail-modal:has(.mini-stock){padding-inline:12px}
+ #modal .detail-center:has(.mini-stock) .detail-top{gap:5px;padding-inline:6px}
+ #modal .detail-center table:is(.lineHistory,.detail-batch-table) :is(td,th){padding:6px 3px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+ #modal .detail-center table.lineHistory td:last-child button{padding:6px 4px;white-space:nowrap}
+}
+#crossForm .gchosen{flex:0 0 100%;min-width:0;border-radius:8px;overflow:hidden}
+#crossForm .gchosen:empty{display:none}
+#crossForm .gchosen>div{padding:7px 10px}
+#crossForm .gchosen .og-return{background:#faf6ec}
+#crossForm .gchosen small{display:inline-block;color:#456652;margin:0 10px}
+#crossForm .og-change{font-size:13px;color:#496557;margin:6px 0}
+#crossForm #xState{overflow-wrap:anywhere;white-space:normal}
+@media(max-width:760px){
+ #crossForm .gchosen>div{padding:6px}
+ #crossForm .gchosen small{display:block;margin:2px 0}
+}

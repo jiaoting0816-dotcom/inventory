@@ -119,3 +119,16 @@ test('旧单无订单标识时按实际销售关联，不以同日或同名合�
  assert.equal(a.orders[0].id,a.gifts[0].order_id);
  assert.deepEqual(validateBackup(a).gifts,a.gifts);
 });
+test('仅对已知且允许显示的赠品及扣赠利润展示较原单变化',()=>{
+ const v={yuan:n=>(n/100).toFixed(2)};
+ vm.runInNewContext(readFileSync('public/order-review.js','utf8'),v);
+ const p={before:{gross:7000,shipping:580,fee:42,gifts:[]},lines:[{cost:2809}],gift_lines:[{cost:2320},{cost:1290}]};
+ const enabled={gift:true,after:true};
+ assert.match(v.orderDifference(p,-41,enabled),/−36\.10/);
+ assert.equal(v.orderDifference(p,null,enabled),'');
+ for(const flags of [{},{after:true},{gift:true}])assert.equal(v.orderDifference(p,-41,flags),'');
+ p.before.gifts=[{sent_cost:2320},{sent_cost:1290}];
+ assert.match(v.orderDifference(p,1249,enabled),/\+12\.90/);
+ p.before.gifts[0].cost_known=false;
+ assert.equal(v.orderDifference(p,1249,enabled),'');
+});

@@ -120,7 +120,9 @@ function orderPicker(root,current,entries,original=[]){
  }
  root.innerHTML='<div class="gfilters"><select aria-label="赠品分类"></select><select aria-label="赠品卡池"></select><select aria-label="赠品组合或成员"></select><input aria-label="赠品搜索" type="search" placeholder="当前范围内搜索"></div><div class="gpicks"></div><div class="gchosen"></div><strong role="status"></strong>'
  if(pending.size)throw Error('原赠品批次无法定位，请核对原单')
- root.prepend(root.querySelector('.gchosen'))
+ const chosen=root.querySelector('.gchosen'),drawer=root.closest('#crossForm #orderGift')
+ if(drawer)drawer.before(chosen)
+ else root.prepend(chosen)
  const [cat,pool,role]=root.querySelectorAll('select'),search=root.querySelector('input')
  const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option>${esc(x)}</option>`).join('');el.value=v||''}
  opts(cat,'全部分类',choices.map(x=>x.g.category),current?.category)
@@ -167,16 +169,20 @@ function orderPicker(root,current,entries,original=[]){
    }
    const n=selected.get(i)||0
    const controls=`<button type="button" data-change="-1" data-i="${i}" ${!n?'disabled':''}>−</button><span>${n}</span><button type="button" data-change="1" data-i="${i}" ${n>=max?'disabled':''}>＋</button>`
+   const available=batches.reduce((v,b)=>v+b.remaining-(sold.get(b.id)||0),0)
+   if(!n&&count){
+    picks+=`<div class="og-return"><span>${esc(label)}<small>退回 ${count} 张 · 可售 ${available} → ${available+count}</small></span><button type="button" data-change="${count}" data-i="${i}">恢复</button></div>`
+   }
    if(n){
     sum+=n;cost+=amount;known&&=valid&&!left
-    picks+=`<div><span>${esc(label)}<small>可售 ${batches.reduce((v,b)=>v+b.remaining-(sold.get(b.id)||0),0)} → ${batches.reduce((v,b)=>v+b.remaining-(sold.get(b.id)||0),0)+count-n}</small> ${left?'<b class="loss">数量不足</b>':show?costText(amount,valid):''}</span>${controls}<button type="button" data-change="0" data-i="${i}">移除</button></div>`
+    picks+=`<div><span>${esc(label)}<small>可售 ${available} → ${available+count-n}</small> ${left?'<b class="loss">数量不足</b>':show?costText(amount,valid):''}</span>${controls}<button type="button" data-change="0" data-i="${i}">移除</button></div>`
    }
    if(max<=count)return
    if(term&&![label,g.ip,window.roleDisplay?.roleSearch(g.ip),g.search_aliases].join(' ').toLowerCase().includes(term)||cat.value&&cat.value!==g.category||pool.value&&pool.value!==g.series||role.value&&![g.ip,c.name].includes(role.value))return
    list+=`<div>${c.image?`<img width="32" height="44" loading="lazy" src="${esc(c.image)}" alt="">`:''}<span>${esc(label)}<small>还可加 ${Math.max(0,max-n)}</small></span>${controls}</div>`
   })
   root.querySelector('.gpicks').innerHTML=list||'没有符合条件的可赠卡面'
-  root.querySelector('.gchosen').innerHTML=picks
+  chosen.innerHTML=picks
   root.querySelector('strong').textContent='已选 '+sum+' 张'+(show?' · 支出 '+costText(cost,known):'')
   return {known,cost,sum}
  }
@@ -186,6 +192,7 @@ function orderPicker(root,current,entries,original=[]){
   if(n)selected.set(i,n);else selected.delete(i)
   root.dispatchEvent(new Event('input',{bubbles:true}))
  }
+ if(drawer)chosen.onclick=root.onclick
  root.oninput=e=>{defaulted=true;if(e.target.tagName==='SELECT')search.value='';if([cat,pool].includes(e.target))filters(e.target)}
  read.update();return read
 }

@@ -32,10 +32,19 @@ function orderSettlement(zone,x,count){
 }
 function mobileOrderResult(review,status){
  const key=review.querySelector('.og-key')
- if(!matchMedia('(max-width:760px)').matches)return
  const notice=review.querySelector('.og-notice')
  if(notice)status.textContent=notice.textContent
- else if(key)status.innerHTML=key.innerHTML
+ else if(key&&matchMedia('(max-width:760px)').matches){
+  const diff=review.querySelector('.og-change span')
+  status.innerHTML=key.innerHTML+(diff?'　<small>较原单</small>'+diff.outerHTML:'')
+ }
+}
+function orderDifference(p,after,flags){
+ if(!p.before||!flags.after||!flags.gift||after==null)return ''
+ const old=p.before.gifts
+ if(!old.length&&!p.gift_lines.length||old.some(g=>g.cost_known===false))return ''
+ const previous=p.before.gross-p.before.shipping-p.before.fee-p.lines.reduce((n,l)=>n+l.cost,0)-old.reduce((n,g)=>n+g.sent_cost,0)
+ return previous===after?'':'<p class="og-change">较原单盈亏变化　'+signedOrder(after-previous)+'</p>'
 }
 function checkoutPreview(p,titles,weighted=true){
  const f=panels.flags('preview'),lines=p.lines,net=p.gross-p.shipping-p.fee
@@ -43,7 +52,7 @@ function checkoutPreview(p,titles,weighted=true){
  const pending=lines.some(l=>l.cost_known===false),cogs=sum(lines,'cost'),profit=pending?null:net-cogs
  const giftPending=p.gift_lines.some(g=>!g.known),gift=sum(p.gift_lines,'cost'),count=sum(p.gift_lines,'qty')
  const after=giftPending||pending?null:profit-gift
- const totals=orderSettlement('preview',{net,pending,cogs,profit,giftPending,gift,after},count)
+ const totals=orderSettlement('preview',{net,pending,cogs,profit,giftPending,gift,after},count)+orderDifference(p,after,f)
  const keys=[f.cost&&'售出成本',f.cost&&weighted&&'占比',f.net&&'分摊净收入',f.profit&&'销售利润']
  const row=(name,values)=>'<div class="xshares"><div>'+name+'</div>'+values.map((v,i)=>keys[i]?'<span data-t="'+keys[i]+'">'+v+'</span>':'').join('')+'</div>'
  const parts=lines.map((l,i)=>row(esc(titles[i])+' × '+l.qty,[l.cost_known===false?'待补':yuan(l.cost),l.ratio==null?'待核算':(l.ratio*100).toFixed(2)+'%',l.unassigned||weighted&&pending?'待分摊':yuan(l.revenue),l.unassigned||weighted&&pending||l.cost_known===false?'待核算':signedOrder(l.revenue-l.cost)])).join('')
@@ -80,7 +89,7 @@ function editSaleOrder(id){
  <fieldset id="xInputs"><div class="xbar"><b>售出商品</b><small>商品、数量、批次及日期保持不变</small></div>${list}
  <div id="xFees">${orderAmount('gross','买家实付（含邮费）',amount('gross',o?.gross??sale.revenue),true)}${orderAmount('shipping','承担邮费',amount('shipping',o?.shipping||0))}${orderAmount('fee','平台手续费'+panels.help('fee'),amount('fee',o?.fee||0))}
  <label><span class="og-title">售出日期</span><input name="date" type="date" readonly value="${esc(sale.date)}"></label></div>
- <div class="xextras"><details id="orderGift" ${gifts.length?'open':''}><summary>＋ 添加赠品（选填）</summary><small>只调整差额。散装赠品盒已计支出，仅写备注即可。</small><div id="orderPicker"></div></details>
+ <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary><small>只调整差额。散装赠品盒已计支出，仅写备注即可。</small><div id="orderPicker"></div></details>
  <label>整单备注<textarea maxlength="1000" rows="2">${esc(old?.note??note)}</textarea></label></div></fieldset>
  <div id="xBreak"></div>${editHistory(o)}<div id="xError" role="alert"></div>
  <div id="xFoot"><span id="xState" role="status"></span><div><button type="button" id="xCancel">取消</button><button class="primary" id="xSave" type="button" disabled>保存修改</button></div></div></section>`,'')
@@ -126,7 +135,7 @@ function editSaleOrder(id){
   const seq=++nonce
   clearTimeout(timer);approved=null;save.disabled=true;error.textContent='';review.innerHTML=''
   const g=picker.update()
-  $('#orderGift summary').textContent=g.sum?'随单赠品 · '+g.sum+' 张':'＋ 添加赠品（选填）'
+  $('#orderGift summary').textContent=g.sum?'＋ 选择更多赠品（已选 '+g.sum+' 张）':'＋ 添加赠品（选填）'
   if(!area.checkValidity()||[...area.querySelectorAll('input')].some(el=>!el.checkValidity())){status.textContent='请核对金额，最多两位小数';return}
   const data={expected_account_id:account,revision,id,request_key:key,gross:val('gross'),shipping:val('shipping')||'0',fee:val('fee')||'0',note:area.querySelector('textarea').value,gifts:picker()}
   status.textContent='正在核对…'
@@ -134,9 +143,9 @@ function editSaleOrder(id){
    try{
     const p=await orderEditRequest('preview',data)
     if(seq!==nonce||!area.isConnected)return
-    review.innerHTML=checkoutPreview({...p.after,lines:p.lines,gift_lines:p.after.gifts.map(g=>({qty:g.sent,cost:g.sent_cost,known:g.cost_known}))},lines.map(orderLineName),o?.allocation_rule==='sold-cost-v1')
+    review.innerHTML=checkoutPreview({...p.after,before:p.before,lines:p.lines,gift_lines:p.after.gifts.map(g=>({qty:g.sent,cost:g.sent_cost,known:g.cost_known}))},lines.map(orderLineName),o?.allocation_rule==='sold-cost-v1')
     status.textContent=p.changed?'已核对，仅保存本次修改':'暂无修改'
-    if(p.changed)mobileOrderResult(review,status)
+    mobileOrderResult(review,status)
     approved={...data,token:p.token};save.disabled=!p.changed
    }catch(e){if(seq===nonce){status.textContent='未保存';error.textContent=e.message}}
   },150)
