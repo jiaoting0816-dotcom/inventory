@@ -57,7 +57,7 @@ function financialStockCost(i){
  (f.average?'<small>平均 '+(x.pending?'待核算':x.qty?yuan(x.average)+'/张':'—')+'</small>':'');
 }
 function salesBySeries(lines){
- const series=new Map();
+ const series=new Map(),memo=orderNotes(lines);
  for(const r of lines){
   const i=db.items.find(x=>x.id===r.item_id),key=i?.series||'未分类';
   if(!series.has(key))series.set(key,[]);
@@ -65,12 +65,11 @@ function salesBySeries(lines){
   const card=summaryFor(r.item_id)?.cards.find(c=>c.batches.some(b=>refs.includes(b.id)));
   series.get(key).push(`<div class="p1-sale-line"><b>${esc(window.roleDisplay?.displayRole(i?.ip)||i?.ip)} · ${esc(card?.name||r.member||i?.name)} × ${r.qty}</b>
    <span>${panels.flags('order').net?'净收 '+(r.unassigned?'待分摊':yuan(r.revenue))+(r.ratio!=null&&panels.flags('order').cost?' · 占比 '+(r.ratio*100).toFixed(2)+'%':''):''} ${saleAmounts(r)}</span>
-   <button data-detail="${r.item_id}">采购批次 ${refs.map(n=>'#'+n).join(' / ')}</button></div>${r.note?'<small>'+esc(r.note)+'</small>':''}`);
+   <button data-detail="${r.item_id}">采购批次 ${refs.map(n=>'#'+n).join(' / ')}</button></div>${memo.distinct&&r.note?'<small>'+esc(r.note)+'</small>':''}`);
  }
  const gifts=(db.gifts||[]).filter(g=>g.kind==='order'&&g.sent&&g.order_id===lines[0].order_id);
- const after=afterGifts(wholeOrder(lines),gifts);
- return (after?'<p class="p1-figures">整单'+after+'</p>':'')+[...series].map(([name,html])=>'<h4>'+esc(name)+'</h4>'+html.join('')).join('')+
- gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('');
+ return '<details class="og-shares" '+(lines.length>1?'open':'')+'><summary>商品分摊与扣减批次</summary>'+[...series].map(([name,html])=>'<h4>'+esc(name)+'</h4>'+html.join('')).join('')+'</details>'+
+ gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('')+(memo.note?'<p class="og-note">整单备注　'+esc(memo.note)+'</p>':'');
 }
 function csvRows(items){
  const f=displayFields(),rows=[];
@@ -81,10 +80,12 @@ function csvRows(items){
    rows.push([i.name,i.category,i.series,i.ip,memberSummary(i),m.qty,m.left,...(f.cost?[x.pending?'部分成本待补':(x.known/100).toFixed(2)]:[]),...(f.average?[x.pending?'待核算':x.qty?(x.average/100).toFixed(2):'']:[]),m.status]);
   }
  }else{
-  rows.push(['订单','系列','组合','成员版本','日期','数量',...(f.net?['分摊实付','分摊邮费','分摊手续费','净收入']:[]),...(f.cost?['已售成本']:[]),...(f.profit?['销售利润']:[]),'备注']);
+  rows.push(['订单','系列','组合','成员版本','日期','数量',...(f.net?['分摊实付','分摊邮费','分摊手续费','净收入']:[]),...(f.cost?['已售成本']:[]),...(f.profit?['销售利润']:[]),...(f.gift?['分摊随单赠品支出']:[]),...(f.after?['分摊扣赠后利润']:[]),'明细备注','整单备注']);
   for(const s of db.sales){
    const i=items.find(i=>i.id===s.item_id);if(!i)continue;
-   rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?['paid','ship','fee','net'].map(k=>s.unassigned?'待分摊':(lineFigures(db,[s])[k]/100).toFixed(2)):[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.unassigned||s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),s.note]);
+   const x=lineFigures(db,[s]),all=wholeOrder([s]),o=db.orders?.find(o=>o.id===s.order_id);
+   const distinct=all.some(l=>l.note!==s.note),first=all.find(l=>items.some(i=>i.id===l.item_id))===s;
+   rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?['paid','ship','fee','net'].map(k=>s.unassigned?'待分摊':(x[k]/100).toFixed(2)):[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.unassigned||s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),...(f.gift?[x.giftPending||x.gift==null?'待核算':(x.gift/100).toFixed(2)]:[]),...(f.after?[!f.profit&&!(db.gifts||[]).some(g=>g.kind==='order'&&g.sent&&g.order_id===s.order_id)?'':x.after==null?'待核算':(x.after/100).toFixed(2)]:[]),distinct?s.note:'',first?o?.note??(distinct?'':s.note):'']);
   }
  }
  const add=(label,group)=>rows.push([label,...financialFigures(group).map(([name,value,h])=>name+' '+value+' '+h)]);

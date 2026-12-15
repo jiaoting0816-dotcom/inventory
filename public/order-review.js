@@ -1,0 +1,145 @@
+// Shared settlement for a new sale, a proposed edit and the saved order.
+function signedOrder(n){
+ return n==null?'待核算':'<span class="'+(n<0?'loss':'gain')+'">'+(n<0?'−':n>0?'+':'')+yuan(Math.abs(n))+'</span>'
+}
+function orderNotes(lines){
+ const o=db.orders.find(x=>x.id===lines[0].order_id)
+ const distinct=new Set(lines.map(x=>x.note||'')).size>1
+ return {distinct,note:o?.note??(distinct?'':lines[0].note||'')}
+}
+function orderGifts(lines){
+ return (db.gifts||[]).filter(g=>g.kind==='order'&&g.order_id===lines[0].order_id&&g.sent)
+}
+function orderLineName(l){
+ const i=db.items.find(i=>i.id===l.item_id),ids=db.allocations.filter(a=>a.sale_id===l.id).map(a=>a.batch_id)
+ const card=summaryFor(l.item_id)?.cards.find(c=>c.batches.some(b=>ids.includes(b.id)))
+ const name=card?.name||l.member||i?.name
+ return [i?.series,window.roleDisplay?.displayRole(i?.ip)||i?.ip,window.roleDisplay?.displayMember(name)||name].filter(Boolean).join(' · ')
+}
+function orderSettlement(zone,x,count){
+ const f=panels.flags(zone),main=count||!f.profit?'after':'profit'
+ const keys=panels.keys(zone).filter(k=>count||k!=='gift'&&(k!=='after'||k===main))
+ const blocks=keys.map(k=>{
+  const profit=k==='profit'||k==='after'
+  const value=profit?signedOrder(x[k]):k==='gift'&&x.giftPending||k==='cogs'&&x.pending?'待补':x[k]==null?'待核算':yuan(x[k])
+  return '<div class="'+(main===k?'og-key':'')+'"><small>'+panels.labels[k]+'</small><b>'+value+'</b></div>'
+ })
+ let html=blocks.length?'<div class="og-totals">'+blocks.join('')+'</div>':''
+ if(count&&!f.after)html+='<p class="og-notice">已选 '+count+' 张赠品，销售利润未扣除赠品成本。</p>'
+ if(x.giftPending&&f.after)html+='<p class="og-notice">赠品成本待补，扣赠后利润待核算。</p>'
+ if(x.pending&&(f.profit||f.after))html+='<p class="og-notice">售出成本待补，销售利润待核算。</p>'
+ return html
+}
+function mobileOrderResult(review,status){
+ const key=review.querySelector('.og-key')
+ if(!matchMedia('(max-width:760px)').matches)return
+ const notice=review.querySelector('.og-notice')
+ if(notice)status.textContent=notice.textContent
+ else if(key)status.innerHTML=key.innerHTML
+}
+function checkoutPreview(p,titles,weighted=true){
+ const f=panels.flags('preview'),lines=p.lines,net=p.gross-p.shipping-p.fee
+ const sum=(rows,k)=>rows.reduce((n,l)=>n+l[k],0)
+ const pending=lines.some(l=>l.cost_known===false),cogs=sum(lines,'cost'),profit=pending?null:net-cogs
+ const giftPending=p.gift_lines.some(g=>!g.known),gift=sum(p.gift_lines,'cost'),count=sum(p.gift_lines,'qty')
+ const after=giftPending||pending?null:profit-gift
+ const totals=orderSettlement('preview',{net,pending,cogs,profit,giftPending,gift,after},count)
+ const keys=[f.cost&&'售出成本',f.cost&&weighted&&'占比',f.net&&'分摊净收入',f.profit&&'销售利润']
+ const row=(name,values)=>'<div class="xshares"><div>'+name+'</div>'+values.map((v,i)=>keys[i]?'<span data-t="'+keys[i]+'">'+v+'</span>':'').join('')+'</div>'
+ const parts=lines.map((l,i)=>row(esc(titles[i])+' × '+l.qty,[l.cost_known===false?'待补':yuan(l.cost),l.ratio==null?'待核算':(l.ratio*100).toFixed(2)+'%',l.unassigned||weighted&&pending?'待分摊':yuan(l.revenue),l.unassigned||weighted&&pending||l.cost_known===false?'待核算':signedOrder(l.revenue-l.cost)])).join('')
+ const title=!weighted?'原订单分摊规则':pending?'成本待补后分摊':!cogs?'按张数':'按实际售出成本占比'
+ const cols=keys.filter(Boolean).length
+ return (totals?'<h4>整单结算</h4>'+totals:'')+(cols?'<details class="og-shares" '+(lines.length>1?'open':'')+'><summary>商品分摊'+(f.cost?' · '+title:'')+'</summary><div class="xreport" style="--og-cols:'+cols+'">'+row('卡池 / 卡面',keys)+parts+row('合计',[pending?'待补':yuan(cogs),pending?'待核算':'100%',yuan(net),signedOrder(profit)])+'</div></details>':'')
+}
+function editHistory(o){
+ if(!o?.edits?.length)return ''
+ const f=panels.flags('order')
+ const info=x=>[['paid','gross'],['ship','shipping'],['fee','fee']].filter(([k])=>f[k]).map(([k,v])=>panels.labels[k]+' '+yuan(x[v]||0))
+  .concat((x.gifts||[]).map(g=>esc(giftLabel(g))+' × '+g.sent+(f.gift?' '+costText(g.sent_cost,g.cost_known):'')),x.note?'备注 '+esc(x.note):'').filter(Boolean).join(' · ')||'无可见明细'
+ return '<details class="og-history"><summary>修改记录（'+o.edits.length+'）</summary>'+o.edits.slice().reverse().map(e=>'<p>'+esc(new Date(e.at).toLocaleString('zh-CN'))+'<br>'+info(e.before)+' → '+info(e.after)+'</p>').join('')+'</details>'
+}
+function orderAmount(name,label,value,required=false){
+ return '<label><span class="og-title">'+label+(required?' <em>*</em>':'')+'</span><span class="xmoney">¥<input type="number" step=".01" min="0" max="100000000" placeholder="'+(required?'请填写':'0.00')+'" name="'+name+'" value="'+value+'" '+(required?'required':'')+'></span></label>'
+}
+async function orderEditRequest(path,data){
+ const res=await fetch('/api/order-edit/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)})
+ const p=await res.json().catch(()=>{throw Error('未收到完整响应')})
+ if(!res.ok)throw Object.assign(Error(p.error||'订单核对失败'),{rejected:[400,409].includes(res.status)})
+ return p
+}
+function editSaleOrder(id){
+ const sale=db.sales.find(s=>s.id===id)
+ if(!sale)return toast('订单不存在，请刷新')
+ const lines=wholeOrder([sale]).slice().sort((a,b)=>a.id-b.id),o=db.orders.find(o=>o.id===sale.order_id)
+ const {note,distinct}=orderNotes(lines),gifts=orderGifts(lines),dialog=$('#modal')
+ const storage='order-edit:'+me.id+':'+id,old=JSON.parse(sessionStorage.getItem(storage)||'null')
+ const amount=(k,n)=>((old?.[k]!=null?Number(old[k]):n/100)).toFixed(2)
+ const list=lines.map(l=>'<div class="og-item"><span>'+esc(orderLineName(l))+(distinct&&l.note?'<small>'+esc(l.note)+'</small>':'')+'</span><b>× '+l.qty+'</b></div>').join('')
+ mode='order-edit';selected=id
+ modal('编辑订单 #'+(o?.id||id),`<section id="crossForm">
+ <fieldset id="xInputs"><div class="xbar"><b>售出商品</b><small>商品、数量、批次及日期保持不变</small></div>${list}
+ <div id="xFees">${orderAmount('gross','买家实付（含邮费）',amount('gross',o?.gross??sale.revenue),true)}${orderAmount('shipping','承担邮费',amount('shipping',o?.shipping||0))}${orderAmount('fee','平台手续费'+panels.help('fee'),amount('fee',o?.fee||0))}
+ <label><span class="og-title">售出日期</span><input name="date" type="date" readonly value="${esc(sale.date)}"></label></div>
+ <div class="xextras"><details id="orderGift" ${gifts.length?'open':''}><summary>＋ 添加赠品（选填）</summary><small>只调整差额。散装赠品盒已计支出，仅写备注即可。</small><div id="orderPicker"></div></details>
+ <label>整单备注<textarea maxlength="1000" rows="2">${esc(old?.note??note)}</textarea></label></div></fieldset>
+ <div id="xBreak"></div>${editHistory(o)}<div id="xError" role="alert"></div>
+ <div id="xFoot"><span id="xState" role="status"></span><div><button type="button" id="xCancel">取消</button><button class="primary" id="xSave" type="button" disabled>保存修改</button></div></div></section>`,'')
+ dialog.classList.add('xsale');dialog.classList.remove('detail-modal')
+ const area=$('#xInputs'),save=$('#xSave'),status=$('#xState'),error=$('#xError'),review=$('#xBreak')
+ const account=db.order_account,revision=db.order_revision,key=crypto.randomUUID()
+ const val=k=>area.querySelector('[name="'+k+'"]').value
+ let approved=old,busy=false,timer,nonce=0,pending=!!old,picker
+ $('#xCancel').onclick=()=>dialog.close()
+ async function commit(){
+  if(!approved||busy)return
+  busy=true;area.disabled=save.disabled=true;error.textContent=''
+  status.textContent=pending?'正在核查原请求…':'正在保存，请稍候'
+  try{
+   sessionStorage.setItem(storage,JSON.stringify(approved))
+   pending=true
+   const result=await orderEditRequest('save',approved)
+   if(!result.saved)throw Error()
+   await load()
+   sessionStorage.removeItem(storage)
+   if(area.isConnected)dialog.close()
+   toast('订单已保存，库存和利润已更新')
+  }catch(e){
+   if(e.rejected){
+    sessionStorage.removeItem(storage);pending=false;area.disabled=false
+    status.textContent='未保存，请核对';error.textContent=e.message
+    if(old){save.textContent='重新载入';save.disabled=false;save.onclick=async()=>{await load();editSaleOrder(id)}}
+   }else{
+    status.textContent='保存结果待确认，已保留原请求'
+    save.disabled=false;save.textContent='核查并安全重试'
+   }
+  }finally{busy=false}
+ }
+ save.onclick=commit
+ if(pending){
+  area.disabled=true;save.disabled=false;save.textContent='核查并安全重试'
+  status.textContent='保存结果待确认';area.hidden=true;return
+ }
+ try{picker=orderPicker($('#orderPicker'),summaryFor(sale.item_id),[],gifts)}
+ catch(e){error.textContent=e.message;return}
+ function refresh(){
+  if(busy||pending)return
+  const seq=++nonce
+  clearTimeout(timer);approved=null;save.disabled=true;error.textContent='';review.innerHTML=''
+  const g=picker.update()
+  $('#orderGift summary').textContent=g.sum?'随单赠品 · '+g.sum+' 张':'＋ 添加赠品（选填）'
+  if(!area.checkValidity()||[...area.querySelectorAll('input')].some(el=>!el.checkValidity())){status.textContent='请核对金额，最多两位小数';return}
+  const data={expected_account_id:account,revision,id,request_key:key,gross:val('gross'),shipping:val('shipping')||'0',fee:val('fee')||'0',note:area.querySelector('textarea').value,gifts:picker()}
+  status.textContent='正在核对…'
+  timer=setTimeout(async()=>{
+   try{
+    const p=await orderEditRequest('preview',data)
+    if(seq!==nonce||!area.isConnected)return
+    review.innerHTML=checkoutPreview({...p.after,lines:p.lines,gift_lines:p.after.gifts.map(g=>({qty:g.sent,cost:g.sent_cost,known:g.cost_known}))},lines.map(orderLineName),o?.allocation_rule==='sold-cost-v1')
+    status.textContent=p.changed?'已核对，仅保存本次修改':'暂无修改'
+    if(p.changed)mobileOrderResult(review,status)
+    approved={...data,token:p.token};save.disabled=!p.changed
+   }catch(e){if(seq===nonce){status.textContent='未保存';error.textContent=e.message}}
+  },150)
+ }
+ area.oninput=refresh;refresh()
+}

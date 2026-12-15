@@ -98,7 +98,7 @@ const cardCount=(()=>{
 })()
 
 function groupCosts(root,draft,remember){
- const v=draft.values,rows=[...root.querySelectorAll('.detail-input-row')].map(row=>[...row.querySelectorAll('[data-op]')])
+ const v=draft.values,rows=[...root.querySelectorAll('.detail-input-row:not(.og-header)')].map(row=>[...row.querySelectorAll('[data-op]')])
  if(rows.length<2)return
  const area=document.createElement('div');area.className='group-cost'
  area.innerHTML='<label>成本方式<select><option value="manual">按卡面录入总价或单价</option><option value="total">本次总成本按数量均摊</option></select></label><label hidden>本次总成本（元）<input min="0" max="100000000" step=".01" type="number" placeholder="留空待补"></label><output></output>'

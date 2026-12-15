@@ -41,17 +41,19 @@ export function recordGifts(s,r,order=null){
  for(const line of plan.lines){
   const b=s.batches.find(b=>b.id===line.id);
   b.remaining-=line.qty;b.remaining_cost-=line.cost;
-  const g={id:++n,batch_id:b.id,item_id:b.item_id,member:b.member,qty:line.qty,remaining:0,remaining_cost:0,sent:line.qty,sent_cost:line.cost,cost_known:line.known,note,kind:order?'order':'loose',order_id:order?.id,request_key:key};
+  const g={id:++n,batch_id:b.id,item_id:b.item_id,member:b.member,qty:line.qty,remaining:0,remaining_cost:0,sent:line.qty,sent_cost:line.cost,cost_known:line.known,note,kind:order?'order':'loose',order_id:order?.id,request_key:order?order.request_key:key};
   gifts.push(g);event(s,{...r,note},g,'transfer');
  }
  return plan;
 }
-function restore(s,r,g){
+export function restore(s,r,g,qty=g.sent){
  const b=s.batches.find(b=>b.id===g.batch_id);
  check(b&&!b.deletion&&b.item_id===g.item_id&&b.remaining+g.sent<=b.qty,'来源批次已变化，请先核对');
- event(s,r,g,'return');
- b.remaining+=g.sent;b.remaining_cost+=g.sent_cost;
- g.reversed_at=new Date().toISOString();g.qty=g.sent=g.sent_cost=0;
+ const cost=costPortion(g.sent_cost,qty,g.sent);
+ event(s,r,{...g,sent:qty,sent_cost:cost},'return');
+ b.remaining+=qty;b.remaining_cost+=cost;
+ g.qty-=qty;g.sent-=qty;g.sent_cost-=cost;
+ if(!g.sent)g.reversed_at=new Date().toISOString();
 }
 export function reverseLoose(s,r){
  const key=keyOf(r);

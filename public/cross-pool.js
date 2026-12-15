@@ -24,7 +24,7 @@ openSale=function(id,index=null){
  if(index!=null)add(locate(id,index))
  else if(id)entries.forEach((x,n)=>{if(x.g.id===id)add(n,0)})
  if(id&&!cart.size)return previous(id)
- const amount=(k,title,init,required=false)=>'<label>'+title+(required?' <em>*</em>':'')+'<span class="xmoney">¥<input type="number" step=".01" min="0" max="100000000" placeholder="'+(required?'请填写':'0.00')+'" name="'+k+'" value="'+init+'" '+(required?'required':'')+'></span></label>'
+ const amount=orderAmount
  modal('登记售出',`<section id="crossForm">
  <fieldset id="xInputs">
  <div class="xbar"><b>售出卡面 <small id="xNum"></small></b><button id="xPick" type="button">＋ 添加其他卡面</button></div>
@@ -33,10 +33,9 @@ openSale=function(id,index=null){
  <div id="xResults"></div><div class="xbar"><small id="xCount"></small><button type="button" id="xDone">完成选择</button></div>
  </section>
  <div id="xLines"></div>
- <div id="xFees">${amount('gross','买家实付（含邮费）','',true)}${amount('shipping','承担邮费','')}${amount('fee','平台手续费'+panels.help('fee'),'')}<label>售出日期 <em>*</em><input name="date" type="date" required value="${today()}"></label></div>
- <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary><div id="orderPicker"></div></details><details id="xNote"><summary>＋ 销售备注</summary><textarea rows="2" placeholder="选填"></textarea></details></div>
+ <div id="xFees">${amount('gross','买家实付（含邮费）','',true)}${amount('shipping','承担邮费','')}${amount('fee','平台手续费'+panels.help('fee'),'')}<label><span class="og-title">售出日期 <em>*</em></span><input name="date" type="date" required value="${today()}"></label></div>
+ <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary><small>散装赠品盒已计支出，仅写备注即可。</small><div id="orderPicker"></div></details><details id="xNote"><summary>＋ 销售备注</summary><textarea rows="2" placeholder="选填"></textarea></details></div>
  </fieldset>
- <div class="xbar xhead"><b>净收入分摊</b><span id="xMethod">按售出成本占比</span></div>
  <div id="xBreak"></div>
  <div id="xError" role="alert"></div>
  <div id="xFoot"><span id="xState"></span><div><button type="button" id="xCancel">取消</button><button class="primary" id="xSave" type="button" disabled>确认售出</button></div></div>
@@ -44,6 +43,7 @@ openSale=function(id,index=null){
  dialog.classList.add('xsale')
  dialog.classList.remove('detail-modal')
  const form=q('#crossForm'),area=q('#xInputs'),save=q('#xSave'),price=k=>area.querySelector('[name="'+k+'"]'),date=price('date')
+ form.classList.toggle('no-cogs',!panels.flags('preview').cost)
  const picker=q('#xFind'),cat=q('#xCat'),pool=q('#xPool'),role=q('#xRole'),term=q('#xTerm')
  let seq=0,timer,approved=null,busy=false
  const av=x=>(x.initial??=x.bs).filter(b=>b.date<=date.value)
@@ -115,7 +115,7 @@ openSale=function(id,index=null){
   q('#orderGift summary').textContent=gifts.length?'赠品 '+sum(gifts,y=>+y.qty)+' 张'+(panels.flags('preview').gift?' · '+(g.known?money(g.cost):'成本待补'):''):'＋ 添加赠品（选填）'
   q('#xNum').textContent=chosen.length+' 款 · '+count+' 张'
   const data={cross_pool:true,cards:rows,gifts,expected_account_id:me.id,gross:price('gross').value,shipping:price('shipping').value||'0',fee:price('fee').value||'0',date:date.value,note:q('#xNote textarea').value,request_key:crypto.randomUUID()}
-  q('#xMethod').textContent='按售出成本占比';result.innerHTML=''
+  result.innerHTML=''
   if(!count||data.gross===''||!date.value||[...area.querySelectorAll('input')].some(el=>!el.checkValidity())||!Number.isInteger(count)){
    pending.textContent=!count?'请选择售出数量':data.gross===''?'请填写买家实付':'请核对可售数量、金额和日期';return
   }
@@ -129,19 +129,10 @@ openSale=function(id,index=null){
      el.querySelector('.xlinecost').textContent=panels.flags('preview').cost?costText(l.cost,l.cost_known):'—'
      el.querySelector('.xsource small').textContent=l.refs.map(([id,n,c,k])=>'#'+id+' × '+n+(panels.flags('preview').cost?' · '+(k?money(c):'待补'):'')).join(' / ')
     })
-    const net=p.gross-p.shipping-p.fee,cost=sum(p.lines,l=>l.cost),ok=p.lines.every(l=>l.cost_known),expense=sum(p.gift_lines,l=>l.cost),giftOk=p.gift_lines.every(l=>l.known)
-    const flags=panels.flags('preview')
-    q('#xMethod').textContent=!flags.cost?'按售出成本分摊':!ok?'整单成本待补':cost?'按实际售出成本占比':'成本均为零 · 按张数'
-    const cell=(title,v)=>'<span data-t="'+title+'">'+v+'</span>'
-    const figures=(title,c,weight,rev,profit)=>'<div class="xshares"><div>'+title+'</div>'+cell('售出成本',c)+cell('占比',weight)+cell('分摊净收入',rev)+cell('销售利润',profit)+'</div>'
-    const note=!ok?'先记录整单净收入，补齐成本后再分摊。':!cost?'所有售出卡成本为零，按售出张数分摊。':p.lines.some(l=>l.cost===0)?'零成本卡分摊 ¥0.00，其余按成本占比计算。':''
-    const shown=(key,v)=>flags[key]?v:'—'
-    result.innerHTML='<div class="xreport">'+figures('卡面 / 卡池','售出成本','占比','分摊净收入','销售利润')+p.lines.map((l,i)=>{
-     const x=chosen[i]
-     return figures('<b>'+esc(format(x))+' × '+l.qty+'</b><small>'+esc(x.g.series)+'</small>',shown('cost',l.cost_known?money(l.cost):'待补'),ok&&flags.cost?(100*l.ratio).toFixed(2).replace(/\.00$/,'')+'%':'—',shown('net',ok?money(l.revenue):'待分摊'),shown('profit',ok?signed(l.revenue-l.cost):'待核算'))
-    }).join('')+figures('整单合计',shown('cost',ok?money(cost):'待补'),ok?'100%':'—',shown('net',money(net)),shown('profit',ok?signed(net-cost):'待核算'))+'</div>'+
-    (gifts.length?'<div class="xgiftpost">随单赠品不参与分摊　'+(flags.gift?'赠品支出 '+(giftOk?money(expense):'待补'):'')+(flags.after?'　扣赠后利润 '+(ok&&giftOk?signed(net-cost-expense):'待核算'):'')+'</div>':'')+(note&&flags.cost?'<small>'+note+'</small>':'')
+    const net=p.gross-p.shipping-p.fee,flags=panels.flags('preview')
+    result.innerHTML=checkoutPreview(p,chosen.map(x=>x.g.series+' · '+format(x)))
     pending.textContent=!flags.net?'核对完成':'净收入 '+money(net)+' = 实付 '+money(p.gross)+' − 邮费 '+money(p.shipping)+' − 手续费 '+money(p.fee)
+    mobileOrderResult(result,pending)
     approved={...data,token:p.token,gift_token:p.gift_token};save.disabled=false
    }catch(err){if(nonce===seq){error.textContent=err.message;pending.textContent='请检查上述信息'}}
   },100)

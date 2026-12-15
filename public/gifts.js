@@ -107,13 +107,20 @@ function giftForm(action,id){
 const giftButton=document.createElement('button');giftButton.textContent='赠品仓库';giftButton.onclick=giftPanel;document.querySelector('nav').append(giftButton);
 
 // Subtract the sale first, using the same FIFO sequence as the server preview.
-function orderPicker(root,current,entries){
+function orderPicker(root,current,entries,original=[]){
+ const pending=new Set(original)
  const choices=[],selected=new Map(),area=root.closest('fieldset')
  for(const g of db.inventory_summaries||[])for(const c of g.cards){
   const batches=c.batches.filter(b=>b.remaining&&!b.reserved&&!b.deletion).sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id)
-  if(batches.length)choices.push({g,c,batches,label:[g.series,window.roleDisplay?.displayRole(g.ip)||g.ip,c.name].join(' · ')})
+  const prior=original.filter(y=>c.batches.some(b=>b.id===y.batch_id))
+  prior.forEach(y=>pending.delete(y))
+  const count=prior.reduce((n,y)=>n+y.sent,0)
+  if(count)selected.set(choices.length,count)
+  if(batches.length||count)choices.push({g,c,batches,count,prior,label:[g.series,window.roleDisplay?.displayRole(g.ip)||g.ip,window.roleDisplay?.displayMember(c.name)||c.name].join(' · ')})
  }
  root.innerHTML='<div class="gfilters"><select aria-label="赠品分类"></select><select aria-label="赠品卡池"></select><select aria-label="赠品组合或成员"></select><input aria-label="赠品搜索" type="search" placeholder="当前范围内搜索"></div><div class="gpicks"></div><div class="gchosen"></div><strong role="status"></strong>'
+ if(pending.size)throw Error('原赠品批次无法定位，请核对原单')
+ root.prepend(root.querySelector('.gchosen'))
  const [cat,pool,role]=root.querySelectorAll('select'),search=root.querySelector('input')
  const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option>${esc(x)}</option>`).join('');el.value=v||''}
  opts(cat,'全部分类',choices.map(x=>x.g.category),current?.category)
@@ -139,8 +146,16 @@ function orderPicker(root,current,entries){
   }
   let list='',picks='',sum=0,cost=0,known=true
   const term=search.value.toLowerCase().trim(),show=panels.flags('preview').gift
-  choices.forEach(({g,c,batches,label},i)=>{
-   let max=0,left=selected.get(i)||0,amount=0,valid=true
+  choices.forEach(({g,c,batches,label,count,prior},i)=>{
+   const target=selected.get(i)||0
+   let max=count,left=Math.max(0,target-count),amount=0,valid=true,retained=target
+   for(const lot of prior){
+    const keep=Math.min(lot.sent,retained)
+    retained-=keep
+    if(!keep)continue
+    if(lot.cost_known===false)valid=false
+    amount+=lot.sent_cost-Math.round(lot.sent_cost*(lot.sent-keep)/lot.sent)
+   }
    for(const b of batches){
     if(b.date>date)continue
     const take=sold.get(b.id)||0,available=b.remaining-take
@@ -154,16 +169,16 @@ function orderPicker(root,current,entries){
    const controls=`<button type="button" data-change="-1" data-i="${i}" ${!n?'disabled':''}>−</button><span>${n}</span><button type="button" data-change="1" data-i="${i}" ${n>=max?'disabled':''}>＋</button>`
    if(n){
     sum+=n;cost+=amount;known&&=valid&&!left
-    picks+=`<div><span>${esc(label)} ${left?'<b class="loss">数量不足</b>':show?costText(amount,valid):''}</span>${controls}<button type="button" data-change="0" data-i="${i}">移除</button></div>`
+    picks+=`<div><span>${esc(label)}<small>可售 ${batches.reduce((v,b)=>v+b.remaining-(sold.get(b.id)||0),0)} → ${batches.reduce((v,b)=>v+b.remaining-(sold.get(b.id)||0),0)+count-n}</small> ${left?'<b class="loss">数量不足</b>':show?costText(amount,valid):''}</span>${controls}<button type="button" data-change="0" data-i="${i}">移除</button></div>`
    }
-   if(!max)return
+   if(max<=count)return
    if(term&&![label,g.ip,window.roleDisplay?.roleSearch(g.ip),g.search_aliases].join(' ').toLowerCase().includes(term)||cat.value&&cat.value!==g.category||pool.value&&pool.value!==g.series||role.value&&![g.ip,c.name].includes(role.value))return
-   list+=`<div>${c.image?`<img width="32" height="44" loading="lazy" src="${esc(c.image)}" alt="">`:''}<span>${esc(label)}<small>可赠 ${max}</small></span>${controls}</div>`
+   list+=`<div>${c.image?`<img width="32" height="44" loading="lazy" src="${esc(c.image)}" alt="">`:''}<span>${esc(label)}<small>还可加 ${Math.max(0,max-n)}</small></span>${controls}</div>`
   })
   root.querySelector('.gpicks').innerHTML=list||'没有符合条件的可赠卡面'
   root.querySelector('.gchosen').innerHTML=picks
   root.querySelector('strong').textContent='已选 '+sum+' 张'+(show?' · 支出 '+costText(cost,known):'')
-  return {known,cost}
+  return {known,cost,sum}
  }
  root.onclick=e=>{
   const b=e.target.closest('[data-change]');if(!b)return

@@ -2,7 +2,7 @@ const panels=(()=>{
 const labels={qty:'主库存',available:'可售数量',held:'自留数量',cost:'库存成本',avg:'平均单价',sold:'售出数量',orders:'订单数',paid:'买家实付',ship:'邮费',fee:'平台手续费',net:'净收入',cogs:'已售成本',profit:'销售利润',gift:'赠品支出',after:'扣赠后利润',groups:'组合数'}
 const notes={scope:'全部包含已售罄的卡。有库存包含可售和自留。有可售只看可售数量大于 0 的组合，仅自留只看全部自留的组合。赠品不计入主库存。',qty:'可售数量＋自留数量，不含赠品。',cost:'仍在手中的可售卡和自留卡的采购成本。',avg:'库存成本 ÷ 主库存数量。',fee:'平台从本单扣除的实际金额。未收费填 0，已经填写扣费后金额时请勿重复扣除。',net:'买家实付 − 邮费 − 平台手续费。尚未扣除已售卡的采购成本。',profit:'净收入 − 已售卡的采购成本。',gift:'随单赠品和转入散装赠品盒时已计入支出的成本。',after:'销售利润 − 赠品支出。',cogs:'按实际售出卡面对应的采购批次计算。',held:'本人保留的卡，仍计入库存成本。',available:'当前可以售出的数量，不含自留。'}
 const zones={home:'Overview',cat:'一级分类',series:'系列常驻',more:'系列展开',detail:'卡面汇总',batch:'批次明细',preview:'售出预览',order:'售出记录'}
-const defaults={home:['qty','available','held','cost','sold','net','profit','after'],cat:['qty','cost','avg','profit'],more:['held','sold','net','gift','after'],series:['groups','qty','cost','avg','profit','available'],detail:['qty','available','held','cost','avg'],batch:['date','src','counts','unit','total'],order:['paid','ship','fee','net','profit'],preview:['net','cogs','profit','after'],scope:'全部'}
+const defaults={home:['qty','available','held','cost','sold','net','profit','after'],cat:['qty','cost','avg','profit'],more:['held','sold','net','gift','after'],series:['groups','qty','cost','avg','profit','available'],detail:['qty','available','held','cost','avg'],batch:['date','src','counts','unit','total'],order:['paid','ship','fee','net','profit','after'],preview:['net','cogs','profit','gift','after'],scope:'全部'}
 const colsB={date:'购入日期',src:'来源',counts:'入库 / 剩余',unit:'单价',total:'批次成本',left:'剩余成本'}
 const options=k=>k==='batch'?Object.keys(colsB):k==='order'?['paid','ship','fee','net','cogs','profit','gift','after']:k==='detail'?['qty','available','held','cost','avg']:k==='preview'?['net','cogs','profit','gift','after']:Object.keys(labels)
 
@@ -92,15 +92,21 @@ function value(x,k){
  if(['qty','sold','held','available','groups','orders'].includes(k))return v
  if((k==='cost'&&x.unknown===x.qty&&x.qty)||(k==='avg'&&x.unknown))return '待补'
  const pending=k==='cost'?x.unknown:k==='gift'?x.giftPending:k==='after'?x.pending+x.giftPending:signed||k==='cogs'?x.pending:0
- return v==null?'—':`<span class="${signed?v<0?'loss':'gain':''}">${signed&&v>0?'+':''}${yuan(v)}</span>${pending?'<small>已知部分 · '+pending+(k==='cost'?' 张待补':' 笔待核算')+'</small>':''}`
+ if((signed||k==='cogs')&&pending)return (v==null?'':`<span>已知 ${yuan(v)}</span> `)+`<small>${pending} 笔待核算</small>`
+ return v==null?'—':`<span class="${signed?v<0?'loss':'gain':''}">${signed&&v>0?'+':signed&&v<0?'−':''}${yuan(signed?Math.abs(v):v)}</span>${pending?'<small>已知部分 · '+pending+(k==='cost'?' 张待补':' 笔待核算')+'</small>':''}`
 }
 function strip(z,x){return keys(z).map(k=>`<span>${labels[k]} <span>${value(x,k)}</span></span>`).join('')}
+let compactOverview
 function overview(items){
+ document.body.classList.toggle('og-sales',view==='sales')
+ const compact=compactOverview??(view==='sales')
+ $('#stats').classList.toggle('og-folded',compact)
  $('#stockScope').hidden=view!=='stock'
  const x=summary()
  const filtered=['#category','#search','#seriesFilter','#roleFilter','#status'].some(s=>$(s).value)||view==='stock'&&$('#stockScope').value!=='all'
- $('#stats').innerHTML=(keys('home').length?'<h2>Overview</h2>':'')+keys('home').map(k=>`<div class="stat"><span>${labels[k]}${help(k)}</span><strong>${value(x,k)}</strong></div>`).join('')+
+ $('#stats').innerHTML=(keys('home').length?'<h2>Overview <button type="button" id="ogToggle" aria-expanded="'+!compact+'">'+(compact?'展开':'收起')+'</button></h2>':'')+keys('home').map(k=>`<div class="stat ${k==='after'?'og-key':''}"><span>${labels[k]}${help(k)}</span><strong>${value(x,k)}</strong></div>`).join('')+
  (filtered?`<div class="zstrip">当前筛选 · ${items.length} 款 ${strip('home',summary(items))}</div>`:'')
+ if($('#ogToggle'))$('#ogToggle').onclick=()=>{compactOverview=!compact;overview(items)}
 }
 function series(rows,name){
  const cols=keys('series').slice(0,6),x=rows&&summary(cumulativeGroup('series',rows[0]))

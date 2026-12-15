@@ -23,6 +23,7 @@ import { mutate,previewBulkSale,previewSummarySale } from './inventory.mjs';
 import {purchaseHistory,planPurchase,purchaseResult} from './purchases.mjs';
 import {giftPlan} from './gift-expense.mjs';
 import {countCards} from './card-count.mjs';
+import {editResult,planOrderEdit} from './order-edit.mjs';
 import {saleSources} from './summary-sale.mjs';
 import {isOwnerSetup,random,hash,passwordHash,same,credentials,emptyState,ownsImage,accountInfo,rateLimit,sessionAccount,newSession} from './accounts.mjs';
 
@@ -59,7 +60,7 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
  if(path.startsWith('library-media/')){let [,id,part]=path.split('/'),row=await db().prepare('SELECT * FROM shared_assets WHERE id=?').bind(id).first();if(!row||(!row.active&&!ownsImage(state,'/api/'+path)))return json({error:'未找到图片'},404);let source=assetImage(row,part);if(!source)return json({error:'未找到图片'},404);let obj=source.startsWith('/api/media/')?await imageStore(db()).get(source.slice(11)):null;if(!obj&&source.startsWith('data:image/')){let[h,b]=source.split(',');obj={body:Uint8Array.from(atob(b),c=>c.charCodeAt(0)),httpMetadata:{contentType:h.slice(5).split(';')[0]}}}if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType,'Cache-Control':'private, max-age=300'}})}
 
  if(path.startsWith('media/')){if(!ownsImage(state,'/api/'+path))return json({error:'未找到图片'},404);let obj=await imageStore(db()).get(path.slice(6));if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata?.contentType||'image/jpeg','Cache-Control':'no-store'}})}
- if(path==='state'){const assets=(await db().prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const {config}=await roleConfig(db());const directory=[...assets,...await ownerPrivateAssets(db(),a.id)];return json({...state,finance_groups:financeGroups(state,directory),inventory_summaries:inventorySummaries(state,directory.map(x=>displayAsset(x,config)),await imageCorrectionsFor(db(),a.id))})}if(path==='backup')return json(state);return json({error:'未找到'},404)
+ if(path==='state'){const assets=(await db().prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const {config}=await roleConfig(db());const directory=[...assets,...await ownerPrivateAssets(db(),a.id)];return json({...state,order_revision:a.revision,order_account:a.id,finance_groups:financeGroups(state,directory),inventory_summaries:inventorySummaries(state,directory.map(x=>displayAsset(x,config)),await imageCorrectionsFor(db(),a.id))})}if(path==='backup')return json(state);return json({error:'未找到'},404)
  }catch(e:any){return json({error:e.status===404?'未找到记录':'读取失败，请稍后重试'},e.status===404?404:500)}}
 export async function POST(req:Request){let url=new URL(req.url),path=url.pathname.slice(5);if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)return json({error:'不允许跨站请求'},403);if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'需要JSON'},415);
  try{let raw=await req.text();if(raw.length>12000000)throw Error('请求过大');let body=JSON.parse(raw);if(!body||typeof body!=='object'||Array.isArray(body))throw Error('无效请求');let d=db();
@@ -111,6 +112,30 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  }
  if(path==='text-intake/organize'){if(!Array.isArray(body.pool_ids)||!body.pool_ids.length||body.pool_ids.length>5||body.pool_ids.some(x=>typeof x!=='string'))throw Error('请选择1至5个卡池');const all=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const assets=all.filter(x=>body.pool_ids.includes(JSON.stringify([x.category,x.series])));return json(await organizeText({db:d,env,account:a.id,body,assets}))}
  if(path==='text-intake/preview'){const assets=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const preview=validateTextDraft(body.draft,assets,body.text);if(preview.issues.length)return json(preview,400);const state=JSON.parse(a.payload);mutate(state,'intake',{source:'text',rows:preview.rows.map(r=>applyAsset(r,assets.find(a=>a.id===r.shared_id)))});return json(preview)}
+ if(path==='order-edit/preview'||path==='order-edit/save'){
+  if(body.expected_account_id!==a.id)return json({error:'账号已变化，请重新核对'},409);
+  const {token,...input}=body,state=JSON.parse(a.payload);
+  const fingerprint=await hash(JSON.stringify(input));
+  const replay=(p:any)=>p.fingerprint===fingerprint?json({saved:true}):json({error:'修改编号冲突，请重新核对'},409);
+  const previous=editResult(state,input.request_key);
+  if(previous)return replay(previous);
+  const conflict=()=>json({error:'订单或库存已变化，请刷新并重新核对'},409);
+  if(input.revision!==a.revision)return conflict();
+  const assets=input.gifts?.length||state.gifts?.some(g=>g.kind==='order'&&g.sent)?
+    [...(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset),...await ownerPrivateAssets(d,a.id)]:[];
+  const plan=planOrderEdit(state,input,assets);
+  const expected=await hash(JSON.stringify([fingerprint,plan.preview]));
+  if(path==='order-edit/preview')return json({...plan.preview,token:expected});
+  if(token!==expected||!plan.preview.changed)return json({error:'请重新核对本次修改'},409);
+  Object.assign(plan.change,{fingerprint});
+  const saved=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(plan.state),a.id,a.revision).run();
+  if(!saved.meta.changes){
+   const latest=await d.prepare("SELECT payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();
+   const edit=latest&&editResult(JSON.parse(latest.payload),input.request_key);
+   return edit?replay(edit):conflict();
+  }
+  return json({saved:true});
+ }
  if(path==='purchase/preview'||path==='purchase/save'){
   if(body.expected_account_id!==a.id)return json({error:'账号已变化，请重新核对'},409);
   const {token,...input}=body, fingerprint=await hash(JSON.stringify(input));
