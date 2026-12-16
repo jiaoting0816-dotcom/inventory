@@ -76,7 +76,7 @@ async function orderEditRequest(path,data){
  function problem(text,rejected=false){
   const code=res?.headers?.get('x-request-id')||trace
   console.warn('order-edit',path,code,res?.status||'offline')
-  return Object.assign(Error(text+' · 编号 '+code),{rejected})
+  return Object.assign(Error(text+' · 编号 '+code),{rejected,conflict:res?.status===409})
  }
  try{res=await fetch('/api/order-edit/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':trace},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)})}
  catch(e){throw problem(e.name==='TimeoutError'?'请求超时，请检查网络':'网络连接中断，请核对连接')}
@@ -90,7 +90,7 @@ async function orderEditRequest(path,data){
  if(p?.saved!==true&&(path==='save'||!p?.token||!p.after||!Array.isArray(p.after.gifts)||!Array.isArray(p.lines)))throw problem('响应不完整，请重新核对')
  return p
 }
-function editSaleOrder(id){
+function editSaleOrder(id,recovery=null){
  const sale=db.sales.find(s=>s.id===id)
  if(!sale)return toast('订单不存在，请刷新')
  const lines=wholeOrder([sale]).slice().sort((a,b)=>a.id-b.id),o=db.orders.find(o=>o.id===sale.order_id)
@@ -112,7 +112,24 @@ function editSaleOrder(id){
  const area=$('#xInputs'),save=$('#xSave'),status=$('#xState'),error=$('#xError'),review=$('#xBreak')
  const account=db.order_account,revision=db.order_revision,key=crypto.randomUUID()
  const val=k=>area.querySelector('[name="'+k+'"]').value
- let approved=old,busy=false,timer,nonce=0,pending=!!old,picker
+ let approved=old,busy=false,timer,nonce=0,pending=!!old,picker,stale=false
+ function conflict(e,data){
+  stale=true;approved=null;area.disabled=true
+  error.textContent=e.message
+  status.textContent='版本冲突，订单或库存已变化。本次未保存，请重新载入核对，输入已保留。'
+  save.disabled=false;save.textContent='重新载入核对'
+  save.onclick=async()=>{
+   save.disabled=true
+   try{
+    await load()
+    if(!area.isConnected||!dialog.open)return
+    if(account!==db.order_account||!db.sales.some(s=>s.id===id&&s.order_id===sale.order_id)){
+     status.textContent='账号已变化或原订单已撤销，本次未保存。';return
+    }
+    editSaleOrder(id,data)
+   }catch{save.disabled=false;status.textContent='载入失败，输入已保留，请重试。'}
+  }
+ }
  $('#xCancel').onclick=()=>dialog.close()
  async function commit(){
   if(!approved||busy)return
@@ -133,6 +150,7 @@ function editSaleOrder(id){
   }catch(e){
    if(e.rejected){
     sessionStorage.removeItem(storage);pending=false;area.disabled=false
+    if(e.conflict)return conflict(e,approved)
     status.textContent='未保存，请核对';error.textContent=e.message
     if(old){save.textContent='重新载入';save.disabled=false;save.onclick=async()=>{await load();editSaleOrder(id)}}
    }else{
@@ -149,7 +167,7 @@ function editSaleOrder(id){
  try{picker=orderPicker($('#orderPicker'),summaryFor(sale.item_id),[],gifts)}
  catch(e){error.textContent=e.message;return}
  function refresh(){
-  if(busy||pending)return
+  if(busy||pending||stale)return
   const seq=++nonce
   clearTimeout(timer);approved=null;save.disabled=true;error.textContent='';review.innerHTML='';save.onclick=commit;save.textContent='保存修改'
   const g=picker.update()
@@ -165,8 +183,32 @@ function editSaleOrder(id){
     status.textContent=p.changed?'已核对，仅保存本次修改':'暂无修改'
     mobileOrderResult(review,status)
     approved={...data,token:p.token};save.disabled=!p.changed
-   }catch(e){if(seq===nonce){status.textContent='核算未完成 · 本次未保存，输入已保留';error.textContent=e.message;save.disabled=false;save.textContent='重新核算';save.onclick=refresh}}
+   }catch(e){if(seq===nonce&&area.isConnected){if(e.conflict)return conflict(e,data);status.textContent='核算未完成 · 本次未保存，输入已保留';error.textContent=e.message;save.disabled=false;save.textContent='重新核算';save.onclick=refresh}}
   },150)
+ }
+ if(recovery){
+  const box=document.createElement('div')
+  box.className='og-notice'
+  const names=recovery.gifts.map(g=>{
+   const group=summaryFor(g.item_id),card=group?.cards.find(c=>c.id===g.id)
+   return [group?.series,window.roleDisplay?.displayRole(group?.ip),card?.name||'原卡面已变化','×'+g.qty].join(' ')
+  })
+  box.innerHTML='<b>已载入最新订单</b><p>上次未保存的输入　实付 '+esc(recovery.gross)+' · 邮费 '+esc(recovery.shipping)+' · 手续费 '+esc(recovery.fee)+'<br>备注 '+esc(recovery.note)+'<br>赠品 '+esc(names.join('、')||'无')+'</p><button type="button">带回上次输入并重新核算</button>'
+  area.prepend(box)
+  box.querySelector('button').onclick=()=>{
+   if(!picker.restore(recovery.gifts)){
+    status.textContent='原赠品在最新库存中无法定位，请重新选赠品。'
+    box.querySelector('button').textContent='仅带回金额及备注'
+    box.querySelector('button').onclick=restoreAmounts
+    return
+   }
+   restoreAmounts()
+  }
+  function restoreAmounts(){
+   for(const k of ['gross','shipping','fee'])area.querySelector('[name="'+k+'"]').value=recovery[k]
+   area.querySelector('textarea').value=recovery.note
+   box.remove();refresh()
+  }
  }
  area.oninput=refresh;refresh()
 }

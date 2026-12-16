@@ -195,6 +195,17 @@ function orderPicker(root,current,entries,original=[],zone='preview'){
  }
  if(drawer)chosen.onclick=root.onclick
  root.oninput=e=>{defaulted=true;if(e.target.tagName==='SELECT')search.value='';if([cat,pool].includes(e.target))filters(e.target)}
+ read.restore=rows=>{
+  const next=new Map()
+  for(const r of rows){
+   const i=choices.findIndex(x=>x.g.id===r.item_id&&x.c.id===r.id)
+   if(i<0)return false
+   next.set(i,Number(r.qty))
+  }
+  selected.clear()
+  for(const [i,n] of next)selected.set(i,n)
+  return true
+ }
  read.update();return read
 }
 function saleLiveGifts(f,g,profit){

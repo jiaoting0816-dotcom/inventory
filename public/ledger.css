@@ -132,3 +132,14 @@ body #giftFields>label{display:block!important}body #giftFields>label .op-requir
  .rvreceipt .rvscroll td:first-child{max-width:none}
  .rvreceipt .rvstats b{font-size:clamp(14px,4vw,17px)}
 }
+.rvscroll td small{display:block;font-size:11px;color:#796040}
+.sales-order .order-summary>b:nth-child(4){text-align:right;white-space:normal}
+
+body .sale-range label{flex-direction:row;align-items:center}
+.sale-range label input{margin:0}
+#crossForm:has(#xError:not(:empty)) #xState{color:#963e27;font-size:13px}
+#crossForm #xError{overflow-wrap:anywhere;scroll-margin-bottom:130px}
+#crossForm .og-notice{overflow-wrap:anywhere}
+#crossForm #xFoot #xState{min-width:0}
+@media(max-width:760px){.sale-range label input{box-sizing:border-box}}
+@media(max-width:760px){.sale-range input,.sale-range button{height:42px}}

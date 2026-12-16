@@ -70,3 +70,34 @@ test('edit diagnosis separates invalid bodies, network, service errors and confl
  }
  assert.equal(logs.length,6);assert.doesNotMatch(JSON.stringify(logs),/机密/)
 })
+test('one text purchase split into available and held is one face; unknown never implies zero',()=>{
+ const figures=vm.runInNewContext(read('receipt').split(';(()=>')[0]+'\nreceiptFigures')
+ for(const total_cost of ['', '0', '1.01']){
+  const db=emptyState()
+  mutate(db,'intake',{request_key:'qa-20261216-split-receipt',source:'text',rows:[{simple:true,name:'Force A',ip:'fb',category:'小卡',series:'大阪',qty:2,keep_qty:'1',cost_mode:'total',total_cost}]})
+  const raw=db.intake_receipts[0].lines,before=structuredClone(raw)
+  assert.equal(raw.length,2)
+  const r=figures(raw)
+  assert.equal(r.lines.length,1)
+  assert.equal(r.lines[0].qty,2)
+  assert.equal(r.lines[0].held,1)
+  assert.equal(r.knownQty,total_cost===''?0:2)
+  assert.equal(r.pendingQty,total_cost===''?2:0)
+  assert.equal(r.cost,total_cost==='1.01'?101:0)
+  const mixed=figures([{...raw[0],cost_known:false},{...raw[1],cost_known:true,total_cost:80}])
+  assert.equal(mixed.pending,1);assert.equal(mixed.knownQty,1)
+  assert.equal(mixed.cost,80);assert.equal(mixed.pendingQty,1)
+  assert.deepEqual(raw,before)
+ }
+})
+test('partial order shows the series and quantity matched, full order totals and other series remain available',()=>{
+ const c=environment(),row=c.db.sales[0]
+ vm.runInContext('function salesOrders'+read('app').split('function salesOrders')[1].split('\n}')[0]+'\n}',c)
+ c.panels.flags=()=>({net:true,profit:true})
+ c.orderSettlement=()=>'';c.salesBySeries=lines=>lines.map(l=>l.item_id).join(',')
+ c.editHistory=()=>'';c.db.gifts=[]
+ const html=c.salesOrders([row]),summary=html.split('</summary>')[0]
+ assert.match(summary,/甲.*ForceBook.*筛选内 1 张.*整单 2 张.*13.71.*48.00/)
+ assert.doesNotMatch(summary,/乙|随单赠品按比例分摊/)
+ assert.match(html,/1,2/)
+})
