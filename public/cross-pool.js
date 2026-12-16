@@ -23,7 +23,7 @@ openSale=function(id,index=null){
  function add(n,qty=1){if(n>=0&&!cart.has(n))cart.set(n,{qty,first:0})}
  if(index!=null)add(locate(id,index))
  else if(id)entries.forEach((x,n)=>{if(x.g.id===id)add(n,0)})
- if(id&&!cart.size)return previous(id)
+ if(id&&!cart.size)return
  const amount=orderAmount
  modal('登记售出',`<section id="crossForm">
  <fieldset id="xInputs">

@@ -25,7 +25,7 @@ function orderSettlement(zone,x,count){
   return '<div class="'+(main===k?'og-key':'')+'"><small>'+panels.labels[k]+'</small><b>'+value+'</b></div>'
  })
  let html=blocks.length?'<div class="og-totals">'+blocks.join('')+'</div>':''
- if(count&&!f.after)html+='<p class="og-notice">已选 '+count+' 张赠品，销售利润未扣除赠品成本。</p>'
+ if(count&&!f.after)html+='<p class="og-notice">已选 '+count+' 张赠品，销售利润未扣除赠品成本。<button type="button" class="link-review" data-show-zone="'+zone+'">显示设置</button></p>'
  if(x.giftPending&&f.after)html+='<p class="og-notice">赠品成本待补，扣赠后利润待核算。</p>'
  if(x.pending&&(f.profit||f.after))html+='<p class="og-notice">售出成本待补，销售利润待核算。</p>'
  return html
@@ -71,9 +71,23 @@ function orderAmount(name,label,value,required=false){
  return '<label><span class="og-title">'+label+(required?' <em>*</em>':'')+'</span><span class="xmoney">¥<input type="number" step=".01" min="0" max="100000000" placeholder="'+(required?'请填写':'0.00')+'" name="'+name+'" value="'+value+'" '+(required?'required':'')+'></span></label>'
 }
 async function orderEditRequest(path,data){
- const res=await fetch('/api/order-edit/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)})
- const p=await res.json().catch(()=>{throw Error('未收到完整响应')})
- if(!res.ok)throw Object.assign(Error(p.error||'订单核对失败'),{rejected:[400,409].includes(res.status)})
+ const trace=crypto.randomUUID()
+ let res,p
+ function problem(text,rejected=false){
+  const code=res?.headers?.get('x-request-id')||trace
+  console.warn('order-edit',path,code,res?.status||'offline')
+  return Object.assign(Error(text+' · 编号 '+code),{rejected})
+ }
+ try{res=await fetch('/api/order-edit/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':trace},body:JSON.stringify(data),signal:AbortSignal.timeout(30000)})}
+ catch(e){throw problem(e.name==='TimeoutError'?'请求超时，请检查网络':'网络连接中断，请核对连接')}
+ try{p=await res.json()}catch{throw problem(res.status>=500?'服务端异常（'+res.status+'），响应不完整':'响应不完整，无法确认结果')}
+ if(!res.ok){
+  if(res.status===409)throw problem('版本冲突 · '+(p?.error||'请重新核对'),true)
+  if([401,403].includes(res.status))throw problem('登录失效或无操作权限',true)
+  if(res.status===400)throw problem('请检查输入 · '+(p?.error||'请重新核对'),true)
+  throw problem('服务端异常（'+res.status+'）')
+ }
+ if(p?.saved!==true&&(path==='save'||!p?.token||!p.after||!Array.isArray(p.after.gifts)||!Array.isArray(p.lines)))throw problem('响应不完整，请重新核对')
  return p
 }
 function editSaleOrder(id){
@@ -81,7 +95,8 @@ function editSaleOrder(id){
  if(!sale)return toast('订单不存在，请刷新')
  const lines=wholeOrder([sale]).slice().sort((a,b)=>a.id-b.id),o=db.orders.find(o=>o.id===sale.order_id)
  const {note,distinct}=orderNotes(lines),gifts=orderGifts(lines),dialog=$('#modal')
- const storage='order-edit:'+me.id+':'+id,old=JSON.parse(sessionStorage.getItem(storage)||'null')
+ const prefix='order-edit:'+me.id+':'
+ const storage=lines.map(l=>prefix+l.id).find(k=>sessionStorage.getItem(k))||prefix+id,old=JSON.parse(sessionStorage.getItem(storage)||'null')
  const amount=(k,n)=>((old?.[k]!=null?Number(old[k]):n/100)).toFixed(2)
  const list=lines.map(l=>'<div class="og-item"><span>'+esc(orderLineName(l))+(distinct&&l.note?'<small>'+esc(l.note)+'</small>':'')+'</span><b>× '+l.qty+'</b></div>').join('')
  mode='order-edit';selected=id
@@ -105,8 +120,11 @@ function editSaleOrder(id){
   status.textContent=pending?'正在核查原请求…':'正在保存，请稍候'
   try{
    sessionStorage.setItem(storage,JSON.stringify(approved))
+   const retrying=pending
    pending=true
-   const result=await orderEditRequest('save',approved)
+   const prior=retrying?await orderEditRequest('preview',approved):null
+   if(prior&&!prior.saved&&prior.token!==approved.token)throw Object.assign(Error('原预览已变化，请重新核对'),{rejected:true})
+   const result=prior?.saved?prior:await orderEditRequest('save',approved)
    if(!result.saved)throw Error()
    await load()
    sessionStorage.removeItem(storage)
@@ -118,7 +136,7 @@ function editSaleOrder(id){
     status.textContent='未保存，请核对';error.textContent=e.message
     if(old){save.textContent='重新载入';save.disabled=false;save.onclick=async()=>{await load();editSaleOrder(id)}}
    }else{
-    status.textContent='保存结果待确认，已保留原请求'
+    error.textContent=e.message;status.textContent='保存结果待确认，已保留原请求'
     save.disabled=false;save.textContent='核查并安全重试'
    }
   }finally{busy=false}
@@ -133,7 +151,7 @@ function editSaleOrder(id){
  function refresh(){
   if(busy||pending)return
   const seq=++nonce
-  clearTimeout(timer);approved=null;save.disabled=true;error.textContent='';review.innerHTML=''
+  clearTimeout(timer);approved=null;save.disabled=true;error.textContent='';review.innerHTML='';save.onclick=commit;save.textContent='保存修改'
   const g=picker.update()
   $('#orderGift summary').textContent=g.sum?'＋ 选择更多赠品（已选 '+g.sum+' 张）':'＋ 添加赠品（选填）'
   if(!area.checkValidity()||[...area.querySelectorAll('input')].some(el=>!el.checkValidity())){status.textContent='请核对金额，最多两位小数';return}
@@ -147,7 +165,7 @@ function editSaleOrder(id){
     status.textContent=p.changed?'已核对，仅保存本次修改':'暂无修改'
     mobileOrderResult(review,status)
     approved={...data,token:p.token};save.disabled=!p.changed
-   }catch(e){if(seq===nonce){status.textContent='未保存';error.textContent=e.message}}
+   }catch(e){if(seq===nonce){status.textContent='核算未完成 · 本次未保存，输入已保留';error.textContent=e.message;save.disabled=false;save.textContent='重新核算';save.onclick=refresh}}
   },150)
  }
  area.oninput=refresh;refresh()

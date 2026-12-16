@@ -62,7 +62,24 @@ export async function GET(req:Request){try{let path=new URL(req.url).pathname.sl
  if(path.startsWith('media/')){if(!ownsImage(state,'/api/'+path))return json({error:'未找到图片'},404);let obj=await imageStore(db()).get(path.slice(6));if(!obj)return json({error:'未找到图片'},404);return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata?.contentType||'image/jpeg','Cache-Control':'no-store'}})}
  if(path==='state'){const assets=(await db().prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const {config}=await roleConfig(db());const directory=[...assets,...await ownerPrivateAssets(db(),a.id)];return json({...state,order_revision:a.revision,order_account:a.id,finance_groups:financeGroups(state,directory),inventory_summaries:inventorySummaries(state,directory.map(x=>displayAsset(x,config)),await imageCorrectionsFor(db(),a.id))})}if(path==='backup')return json(state);return json({error:'未找到'},404)
  }catch(e:any){return json({error:e.status===404?'未找到记录':'读取失败，请稍后重试'},e.status===404?404:500)}}
-export async function POST(req:Request){let url=new URL(req.url),path=url.pathname.slice(5);if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)return json({error:'不允许跨站请求'},403);if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'需要JSON'},415);
+export async function POST(req:Request){
+ const path=new URL(req.url).pathname.slice(5);
+ if(!path.startsWith('order-edit/'))return dispatch(req);
+ const supplied=req.headers.get('x-request-id')||'';
+ const trace=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(supplied)?supplied:crypto.randomUUID();
+ const timing=Date.now();
+ const stage=(step:string)=>console.info(JSON.stringify({trace,step,path:path==='order-edit/save'?'save':'preview',elapsed:Date.now()-timing}));
+ stage('start');
+ try{
+  const result=await dispatch(req,stage);
+  result.headers.set('X-Request-Id',trace);
+  stage('response-'+result.status);
+  return result;
+ }catch{
+  stage('unhandled');return json({trace,error:'服务暂时无法完成核对'},503);
+ }
+}
+async function dispatch(req:Request,stage=(_step:string)=>{}){let url=new URL(req.url),path=url.pathname.slice(5);if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)return json({error:'不允许跨站请求'},403);if(!req.headers.get('content-type')?.startsWith('application/json'))return json({error:'需要JSON'},415);
  try{let raw=await req.text();if(raw.length>12000000)throw Error('请求过大');let body=JSON.parse(raw);if(!body||typeof body!=='object'||Array.isArray(body))throw Error('无效请求');let d=db();
  if(path==='auth/logout'){let token=req.headers.get('cookie')?.match(/merch_session=([a-f0-9]{64})/)?.[1];if(token)await d.prepare('DELETE FROM sessions WHERE hash=?').bind(await hash(token)).run();return json({ok:true},200,{'Set-Cookie':clearCookie})}
  if(['auth/login','auth/register','auth/setup'].includes(path)){
@@ -71,6 +88,14 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  let setup=path==='auth/setup';if(setup&&!await isOwnerSetup(body.setupToken,(env as any).ADMIN_SETUP_HASH))return json({error:'管理员初始化密钥不正确'},403);
  let salt=random(),ph=await passwordHash(password,salt),id=crypto.randomUUID(),now=Date.now(),name=String(body.displayName||username).trim().slice(0,60)||username;
  let state=emptyState();
+ // New account screen defaults. Existing settings and export choices stay independent.
+ Object.assign(state.preferences,{display:{
+  scope:'all',category:true,series:true,net:true,cost:false,average:false,profit:false,gift:false,after:false,
+  sections:{home:['qty','available','held','sold','net','profit','gift','after'],cat:['qty','profit'],
+   series:['groups','qty','available','profit'],more:['held','sold','net','gift','after'],
+   detail:['qty','available','held'],batch:['date','src','counts'],order:['paid','ship','fee','net','profit','gift','after'],
+   preview:['net','profit','gift','after'],warehouse:['gift']}
+ }});
  let params=[id,username,name,ph,salt,setup?'owner':'member','active',now,now,0,JSON.stringify(state)],insert='INSERT INTO accounts(id,username,display_name,password_hash,salt,role,status,created_at,last_seen,revision,payload) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ';
  let results;if(setup){results=await d.batch([d.prepare(insert+"NOT EXISTS(SELECT 1 FROM settings WHERE key='owner')").bind(...params),d.prepare("INSERT OR IGNORE INTO settings(key,value) SELECT 'owner',id FROM accounts WHERE id=?").bind(id)])}
  else{let code=String(body.invite||'').trim();if(!/^[a-f0-9]{64}$/.test(code))throw Error('邀请码无效');let ih=await hash(code);results=await d.batch([d.prepare(insert+'EXISTS(SELECT 1 FROM invites WHERE hash=? AND used_by IS NULL AND revoked=0 AND expires>?)').bind(...params,ih,now),d.prepare('UPDATE invites SET used_by=? WHERE hash=? AND used_by IS NULL AND EXISTS(SELECT 1 FROM accounts WHERE id=?)').bind(id,ih,id)])}
@@ -121,13 +146,22 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
   if(previous)return replay(previous);
   const conflict=()=>json({error:'订单或库存已变化，请刷新并重新核对'},409);
   if(input.revision!==a.revision)return conflict();
-  const assets=input.gifts?.length||state.gifts?.some(g=>g.kind==='order'&&g.sent)?
-    [...(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset),...await ownerPrivateAssets(d,a.id)]:[];
+  if(!Array.isArray(input.gifts)||input.gifts.length>100)throw Error('请核对赠品选择');
+  const oid=state.sales.find(l=>l.id===input.id)?.order_id;
+  const giftItems=[...input.gifts,...(state.gifts||[]).filter(g=>oid&&g.kind==='order'&&g.order_id===oid&&g.sent)];
+  const ids=new Set<number>();
+  for(const g of giftItems)if(!ids.has(g.item_id))for(const id of saleSources(state,g.item_id))ids.add(id);
+  const items=state.items.filter(i=>ids.has(i.id));
+  const values=(key:string)=>JSON.stringify([...new Set(items.map(i=>i[key]).filter(Boolean))]);
+  stage('catalog');
+  const assets=items.length?(await d.prepare("SELECT * FROM shared_assets WHERE active=1 AND (id IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.series') IN (SELECT value FROM json_each(?)) OR json_extract(payload,'$.pool_id') IN (SELECT value FROM json_each(?)))").bind(values('shared_id'),values('series'),values('pool_id')).all()).results.map(publicAsset):[];
+  if(items.some(i=>i.pool_id?.startsWith('private-')))assets.push(...await ownerPrivateAssets(d,a.id));
+  stage('calculate');
   const plan=planOrderEdit(state,input,assets);
   const expected=await hash(JSON.stringify([fingerprint,plan.preview]));
   if(path==='order-edit/preview')return json({...plan.preview,token:expected});
   if(token!==expected||!plan.preview.changed)return json({error:'请重新核对本次修改'},409);
-  Object.assign(plan.change,{fingerprint});
+  Object.assign(plan.change,{fingerprint});stage('commit');
   const saved=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(plan.state),a.id,a.revision).run();
   if(!saved.meta.changes){
    const latest=await d.prepare("SELECT payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();
@@ -219,6 +253,12 @@ export async function POST(req:Request){let url=new URL(req.url),path=url.pathna
  for(let row of body.rows||[]){if(row.image){if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.image)||row.image.length>3000000)throw Error('图片格式无效或过大');let [header,data]=row.image.split(','),bytes=Uint8Array.from(atob(data),(c:any)=>c.charCodeAt(0)),key=a.id+'/'+crypto.randomUUID();await imageStore(db()).put(key,bytes,{httpMetadata:{contentType:header.slice(5).split(';')[0]}});row.image='/api/media/'+key}}
  for(let attempt=0;attempt<4;attempt++){let row=attempt===0?a:await d.prepare("SELECT revision,payload FROM accounts WHERE id=? AND status='active'").bind(a.id).first();if(!row)return json({error:'账号已停用'},403);let state=JSON.parse(row.payload);mutate(state,path,body,financeAssets);let result=await d.prepare("UPDATE accounts SET payload=?,revision=revision+1 WHERE id=? AND revision=? AND status='active'").bind(JSON.stringify(state),a.id,row.revision).run();if(result.meta.changes)return json({ok:true,...(path==='intake'?{receipt:body.request_key?receiptFor(state,body.request_key):state.intake_receipts?.at(-1)}:{})})}return json({error:'其他设备刚更新了库存，请重试'},409)
   }catch(e:any){let message=e.message||'保存失败';
+ if(path.startsWith('order-edit/')){
+  const code=message.match(/SQLITE_[A-Z_]+|D1_[A-Z_]+|exceededResources/i)?.[0];
+  const internal=code||/database|resource limit/i.test(message)||!(e instanceof Error)||e.constructor!==Error;
+  stage(code||(internal?'internal':'validation'));
+  return json({error:internal?'订单服务暂时不可用':message},internal?503:400);
+ }
  if(['summary-sale','summary-sale/preview','purchase/save','purchase/preview'].includes(path)){
   const id=req.headers.get('x-request-id')||'',trace=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)?id:crypto.randomUUID();
   const internal=/D1_|SQLITE|database|exceededResources/i.test(message)||e instanceof TypeError||e instanceof SyntaxError||e instanceof RangeError;

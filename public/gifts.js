@@ -1,6 +1,6 @@
 function giftLabel(g){
  const i=db.items.find(i=>i.id===g.item_id);
- return [i?.series,window.roleDisplay?.displayRole(i?.ip)||i?.ip,g.member||i?.name].filter(Boolean).join(' · ');
+ return [i?.series,window.roleDisplay?.displayRole(i?.ip)||i?.ip,window.roleDisplay?.displayMember(g.member)||g.member||i?.name].filter(Boolean).join(' · ');
 }
 function giftPicker(root,change){
  const options=[];
@@ -31,9 +31,9 @@ function giftPanel(){
  const waiting=sessionStorage.getItem('p1:gift:'+me.id);
  if(waiting){const {g}=JSON.parse(waiting);return giftBulkForm(g)}
  const gifts=db.gifts||[],legacy=gifts.filter(g=>!g.kind),loose=gifts.filter(g=>g.kind==='loose'&&g.sent);
- const summary=rows=>rows.reduce((n,g)=>n+g.sent,0)+' 张'+(displayFields().gift?' · 支出 '+costText(rows.reduce((n,g)=>n+g.sent_cost,0),rows.every(g=>!g.sent||g.cost_known!==false)):'');
+ const summary=rows=>rows.reduce((n,g)=>n+g.sent,0)+' 张'+(panels.flags('warehouse').gift?' · 支出 '+costText(rows.reduce((n,g)=>n+g.sent_cost,0),rows.every(g=>!g.sent||g.cost_known!==false)):'');
  const table=rows=>rows.map(g=>`<div class="p1-sale-line"><span>${esc(giftLabel(g))} · 批次 #${g.batch_id}</span><span>${summary([g])}</span>
- ${g.kind==='loose'?`<button data-reverse="${g.id}">更正误转</button>`:'订单 #'+Number(g.order_id)}</div>`).join('');
+ ${g.kind==='loose'?`<button data-reverse="${g.id}">更正误转</button>`:'<button data-trace-order="'+Number(g.order_id)+'">订单 #'+Number(g.order_id)+' ›</button>'}</div>`).join('');
  accountPanel('赠品仓库',`<h3>散装赠品 · 累计转入 ${summary(loose)}</h3>
  <p class="hint">转入时一次计支出，不再逐笔登记赠出。误转可冲销原批次后按正确数量转入。</p>
  <button class="primary" id="giftTransfer">批量转入散装赠品</button>
@@ -55,14 +55,15 @@ function giftBulkForm(g){
  const key='p1:gift:'+me.id;
  let plan,pending=false;
  function reset(){plan=null;info.textContent='';btn.textContent='预览'}
- const selected=g?null:giftPicker($('#giftPick'),reset);
+ const selected=g?null:orderPicker($('#giftPick'),null,[],[],'warehouse');
+ if(selected)$('#giftPick').addEventListener('input',()=>{selected.update();reset()})
  if(g)$('#giftPick').textContent=giftLabel(g);
  $('#giftNote').oninput=reset;
  const stored=sessionStorage.getItem(key);
  if(stored){
   const data=JSON.parse(stored);plan=data.plan;pending=true;
   fields.disabled=true;$('#giftNote').value=plan.note;
-  info.textContent=(displayFields().gift?data.preview:'')+'\n结果待确认，请先核查原请求。';
+  info.textContent=(panels.flags('warehouse').gift?data.preview:'')+'\n结果待确认，请先核查原请求。';
   btn.textContent='核查并安全重试';
  }
  $('#giftBack').onclick=()=>pending?accountDialog.close():giftPanel();
@@ -107,7 +108,7 @@ function giftForm(action,id){
 const giftButton=document.createElement('button');giftButton.textContent='赠品仓库';giftButton.onclick=giftPanel;document.querySelector('nav').append(giftButton);
 
 // Subtract the sale first, using the same FIFO sequence as the server preview.
-function orderPicker(root,current,entries,original=[]){
+function orderPicker(root,current,entries,original=[],zone='preview'){
  const pending=new Set(original)
  const choices=[],selected=new Map(),area=root.closest('fieldset')
  for(const g of db.inventory_summaries||[])for(const c of g.cards){
@@ -124,7 +125,7 @@ function orderPicker(root,current,entries,original=[]){
  if(drawer)drawer.before(chosen)
  else root.prepend(chosen)
  const [cat,pool,role]=root.querySelectorAll('select'),search=root.querySelector('input')
- const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option>${esc(x)}</option>`).join('');el.value=v||''}
+ const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option value="${esc(x)}">${esc(el===role?window.roleDisplay?.displayRole(x)||x:x)}</option>`).join('');el.value=v||''}
  opts(cat,'全部分类',choices.map(x=>x.g.category),current?.category)
  function filters(start){
   const list=choices.filter(x=>!cat.value||x.g.category===cat.value)
@@ -135,7 +136,7 @@ function orderPicker(root,current,entries,original=[]){
  const read=()=>[...selected].map(([i,qty])=>({item_id:choices[i].g.id,id:choices[i].c.id,qty:String(qty)}))
  let defaulted=!!current
  read.update=()=>{
-  const sold=new Map(),date=area.querySelector('[name=date],#newSaleDate').value
+  const sold=new Map(),date=area.querySelector('[name=date],#newSaleDate')?.value||'9999-12-31'
   for(const el of area.querySelectorAll('[data-summary-sale],[data-sale-entry]')){
    let n=+el.value;if(!Number.isSafeInteger(n)||n<=0)continue
    const entry=entries[+(el.dataset.summarySale??el.dataset.saleEntry)]
@@ -147,7 +148,7 @@ function orderPicker(root,current,entries,original=[]){
    for(const b of bs)if(b.date<=date&&n){const q=Math.min(b.remaining,n);sold.set(b.id,q);n-=q}
   }
   let list='',picks='',sum=0,cost=0,known=true
-  const term=search.value.toLowerCase().trim(),show=panels.flags('preview').gift
+  const term=search.value.toLowerCase().trim(),show=panels.flags(zone).gift
   choices.forEach(({g,c,batches,label,count,prior},i)=>{
    const target=selected.get(i)||0
    let max=count,left=Math.max(0,target-count),amount=0,valid=true,retained=target

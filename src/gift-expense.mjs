@@ -74,8 +74,8 @@ export function displayPrefs(p){
  const display=Object.fromEntries([...keys,'scope'].map(k=>[k,p[k]]));
  if(p.sections){
   display.sections={};
-  for(const name of ['home','cat','series','detail','batch','preview','order','more']){
-   const cols=p.sections[name];if(name==='more'&&cols===undefined)continue;
+  for(const name of ['home','cat','series','detail','batch','preview','order','more','warehouse']){
+   const cols=p.sections[name];if(['more','warehouse'].includes(name)&&cols===undefined)continue;
    check(Array.isArray(cols)&&cols.length<=20&&cols.every(x=>typeof x==='string'&&/^[a-z]{1,12}$/.test(x)),'显示栏目无效');
    display.sections[name]=[...new Set(cols)];
   }

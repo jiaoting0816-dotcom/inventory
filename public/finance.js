@@ -56,22 +56,22 @@ function financialStockCost(i){
  return (f.cost?none?'待补':(x.pending?'已记录 ':'')+yuan(x.known)+(x.pending?'<small>部分成本待补</small>':''):'')+
  (f.average?'<small>平均 '+(x.pending?'待核算':x.qty?yuan(x.average)+'/张':'—')+'</small>':'');
 }
-function salesBySeries(lines){
+function salesBySeries(lines,matched=lines){
  const series=new Map(),memo=orderNotes(lines);
  for(const r of lines){
   const i=db.items.find(x=>x.id===r.item_id),key=i?.series||'未分类';
   if(!series.has(key))series.set(key,[]);
   const refs=db.allocations.filter(a=>a.sale_id===r.id).map(a=>a.batch_id);
   const card=summaryFor(r.item_id)?.cards.find(c=>c.batches.some(b=>refs.includes(b.id)));
-  series.get(key).push(`<div class="p1-sale-line"><b>${esc(window.roleDisplay?.displayRole(i?.ip)||i?.ip)} · ${esc(card?.name||r.member||i?.name)} × ${r.qty}</b>
+  series.get(key).push(`<div class="p1-sale-line"><b>${esc(window.roleDisplay?.displayRole(i?.ip)||i?.ip)} · ${esc(window.roleDisplay?.displayMember(card?.name||r.member||i?.name)||card?.name||r.member||i?.name)} × ${r.qty}</b>
    <span>${panels.flags('order').net?'净收 '+(r.unassigned?'待分摊':yuan(r.revenue))+(r.ratio!=null&&panels.flags('order').cost?' · 占比 '+(r.ratio*100).toFixed(2)+'%':''):''} ${saleAmounts(r)}</span>
-   <button data-detail="${r.item_id}">采购批次 ${refs.map(n=>'#'+n).join(' / ')}</button></div>${memo.distinct&&r.note?'<small>'+esc(r.note)+'</small>':''}`);
+   <div>${db.allocations.filter(a=>a.sale_id===r.id).map(a=>ledger.tag(a)).join(' ')||'<button data-detail="'+r.item_id+'">查看历史记录</button>'}</div></div>${memo.distinct&&r.note?'<small>'+esc(r.note)+'</small>':''}`);
  }
  const gifts=(db.gifts||[]).filter(g=>g.kind==='order'&&g.sent&&g.order_id===lines[0].order_id);
- return '<details class="og-shares" '+(lines.length>1?'open':'')+'><summary>商品分摊与扣减批次</summary>'+[...series].map(([name,html])=>'<h4>'+esc(name)+'</h4>'+html.join('')).join('')+'</details>'+
- gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('')+(memo.note?'<p class="og-note">整单备注　'+esc(memo.note)+'</p>':'');
+ return '<details class="og-shares" '+(lines.length>1?'open':'')+'><summary>商品分摊与扣减批次</summary>'+[...series].map(([name,html])=>'<h4>'+esc(name)+(matched.some(s=>db.items.find(i=>i.id===s.item_id)?.series===name)?'':' · 其他系列')+'</h4>'+html.join('')).join('')+'</details>'+
+ (gifts.length?'<small>整单扣除随单赠品，系列支出按赠品原卡池统计。</small>':'')+gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('')+(memo.note?'<p class="og-note">整单备注　'+esc(memo.note)+'</p>':'');
 }
-function csvRows(items){
+function csvRows(items,selectedSales){
  const f=displayFields(),rows=[];
  if(view==='stock'){
   rows.push(['名称','分类','系列','组合','成员库存明细','总入库','剩余库存',...(f.cost?['库存成本']:[]),...(f.average?['平均单价']:[]),'状态']);
@@ -81,16 +81,21 @@ function csvRows(items){
   }
  }else{
   rows.push(['订单','系列','组合','成员版本','日期','数量',...(f.net?['分摊实付','分摊邮费','分摊手续费','净收入']:[]),...(f.cost?['已售成本']:[]),...(f.profit?['销售利润']:[]),...(f.gift?['分摊随单赠品支出']:[]),...(f.after?['分摊扣赠后利润']:[]),'明细备注','整单备注']);
-  for(const s of db.sales){
+  for(const s of selectedSales||db.sales){
    const i=items.find(i=>i.id===s.item_id);if(!i)continue;
    const x=lineFigures(db,[s]),all=wholeOrder([s]),o=db.orders?.find(o=>o.id===s.order_id);
-   const distinct=all.some(l=>l.note!==s.note),first=all.find(l=>items.some(i=>i.id===l.item_id))===s;
+   const distinct=all.some(l=>l.note!==s.note),first=(selectedSales||db.sales).find(l=>all.includes(l)&&items.some(i=>i.id===l.item_id))===s;
    rows.push([s.order_id||'历史'+s.id,i.series,i.ip,s.member,s.date,s.qty,...(f.net?['paid','ship','fee','net'].map(k=>s.unassigned?'待分摊':(x[k]/100).toFixed(2)):[]),...(f.cost?[s.cost_known===false?'待补':(s.cost/100).toFixed(2)]:[]),...(f.profit?[s.unassigned||s.cost_known===false?'待核算':((s.revenue-s.cost)/100).toFixed(2)]:[]),...(f.gift?[x.giftPending||x.gift==null?'待核算':(x.gift/100).toFixed(2)]:[]),...(f.after?[!f.profit&&!(db.gifts||[]).some(g=>g.kind==='order'&&g.sent&&g.order_id===s.order_id)?'':x.after==null?'待核算':(x.after/100).toFixed(2)]:[]),distinct?s.note:'',first?o?.note??(distinct?'':s.note):'']);
   }
  }
  const add=(label,group)=>rows.push([label,...financialFigures(group).map(([name,value,h])=>name+' '+value+' '+h)]);
  if(f.gift||f.after||f.category||f.series){
-  rows.push([]);add('当前筛选汇总',items);
+  rows.push([]);
+  if(selectedSales){
+   const v=lineFigures(db,selectedSales)
+   rows.push(['当前筛选汇总 · 售出商品分摊','售出数量 '+selectedSales.reduce((n,l)=>n+l.qty,0)+' 张',
+    ...['net','profit','gift','after'].filter(k=>f[k]).map(k=>financeLabels[k]+' '+(v[k]==null||k==='gift'&&v.giftPending?'待核算':yuan(v[k])))])
+  }else add('当前筛选汇总',items);
   for(const category of new Set(items.map(i=>i.category))){
    const group=items.filter(i=>i.category===category);
    if(f.category)add('分类累计 · '+category,cumulativeGroup('category',{category}));
@@ -119,7 +124,7 @@ function saleSeries(lines){
  return [...new Set(wholeOrder(lines).map(s=>db.items.find(i=>i.id===s.item_id)?.series||'未分类'))].join(' / ');
 }
 function giftExpenseText(label,amount,known){
- return displayFields().gift?label+costText(amount,known):'';
+ return (typeof panels==='undefined'?displayFields():panels.flags('warehouse')).gift?label+costText(amount,known):'';
 }
 
 // Order-level charges are apportioned for display only. The saved net line remains authoritative.
