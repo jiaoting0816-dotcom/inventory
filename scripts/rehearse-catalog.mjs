@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
-import {scope,plan,reference,apply,rollbackSimulation,fingerprint} from './catalog-plan.mjs';
+import {scope,plan,reference,apply,rollbackSimulation,fingerprint,lockBaseline} from './catalog-plan.mjs';
 import {publicAsset} from '../src/library.mjs';
 import {catalogAsset} from '../src/catalog-directory.mjs';
 import {pools,matches} from '../public/pool-center-core.mjs';
@@ -12,9 +12,7 @@ import {emptyState} from '../src/accounts.mjs';
 
 const [folder,baseline,out]=process.argv.slice(2);
 const frozen=scope(folder);
-const existing=JSON.parse(fs.readFileSync(baseline))[0].results.map(x=>({
- id:x.id,active:1,payload:JSON.stringify({...x,identity:JSON.parse(x.identity_info||'null'),member_images:'{}'})
-}));
+const existing=lockBaseline(frozen,fs.readFileSync(baseline));
 const db=new DatabaseSync(':memory:');
 for(const file of fs.readdirSync('migrations').sort())db.exec(fs.readFileSync('migrations/'+file,'utf8'));
 const insert=db.prepare('INSERT INTO shared_assets VALUES(?,?,1,0)');

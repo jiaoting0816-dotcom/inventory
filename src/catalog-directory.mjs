@@ -1,3 +1,4 @@
+import {checkSourceKeys,printed} from './catalog-keys.mjs';
 import index from './catalog-reference.json' with {type:'json'};
 import {imageURL} from './link-source.mjs';
 import {shareImage} from './share-images.mjs';
@@ -18,18 +19,24 @@ export function catalogAsset(asset) {
  return {...asset,collectible:types.size===1?[...types][0]:'',catalog_refs:refs};
 }
 export function sourceDiff(pool,rows,assets){
- const sources=new Map(),assigned=new Map(),seen=new Set();
+ const sources=new Map(),assigned=new Map(),duplicates=new Set();
+ const number=r=>r.coll_num??r.card_number??r.number;
+ const unique=checkSourceKeys(rows.map(r=>({pool:r.collection_id,card:r.id,num:number(r)})));
  for(const asset of assets)for(const ref of Object.values(asset.catalog_refs||{})){
+  if(sources.has(ref.card_id))duplicates.add(ref.card_id);
   sources.set(ref.card_id,ref);
-  if(ref.collection_id===pool)assigned.set(String(ref.number).replace(/^#?0*/,''),ref.card_id);
+  if(ref.collection_id===pool){
+   const n=printed(ref.number);
+   if(assigned.has(n))duplicates.add(assigned.get(n)),duplicates.add(ref.card_id);
+   assigned.set(n,ref.card_id);
+  }
  }
  const result={existing:0,added:[],conflicts:[]};
  for(const r of rows.filter(x=>x.collection_id===pool)){
-  const no=String(r.coll_num??r.card_number??r.number??'').replace(/^#?0*/,''),owner=sources.get(r.id);
-  if(!r.id||seen.has(r.id)||index.quarantined.includes(r.id)||(owner&&(owner.collection_id!==pool||no&&String(owner.number).replace(/^#?0*/,'')!==no))||(assigned.has(no)&&assigned.get(no)!==r.id))result.conflicts.push(r.id);
+  const no=printed(number(r)),owner=sources.get(r.id);
+  if(!unique(pool,r.id,no)||duplicates.has(r.id)||index.quarantined.includes(r.id)||(owner&&(owner.collection_id!==pool||printed(owner.number)!==no))||(assigned.has(no)&&assigned.get(no)!==r.id))result.conflicts.push(r.id);
   else if(owner)result.existing++;
   else result.added.push({id:r.id,number:r.coll_num??r.number??no,name:r.name});
-  seen.add(r.id);
  }
  return result;
 }

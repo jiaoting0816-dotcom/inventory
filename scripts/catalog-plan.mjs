@@ -6,7 +6,7 @@ import {roleIdentity} from '../src/pool-identity.mjs';
 import {imageURL} from '../src/link-source.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const parse=(s,d)=>typeof s==='string'?JSON.parse(s):s??d;
-const number=s=>String(s??'').replace(/^#/,'').replace(/^0+(?=\d)/,'');
+import {checkSourceKeys,printed as number} from '../src/catalog-keys.mjs';
 const clean=s=>s.replace(/^單人 · /,'').replace(/^角色 · /,'').replaceAll('隱藏','隐藏');
 const key=(...xs)=>JSON.stringify(xs);
 export function scope(path){
@@ -16,6 +16,15 @@ export function reference({pools,rows}){
  const sources=Object.fromEntries(pools.map(p=>[p.来源池ID,[p.来源池名,p.收藏分类,p.来源日期,p.图鉴类型,p.系列号]]));
  const lookups=Object.fromEntries(rows.filter(r=>r.处置.startsWith('跳过')).map(r=>[r.旧版本参考ID,[r.来源池ID,r.原卡号,r.来源卡面ID]]));
  return {sources,lookups,quarantined:rows.filter(r=>r.处置==='隔离').map(r=>r.来源卡面ID)};
+}
+function identityOf(a){return key(a.category,a.series,a.ip,a.pool_id,a.cp_id,a.variants)}
+export function lockBaseline(frozen,bytes){
+ if(hash(bytes)!=='c8e52fce9a8f3a8ead3990bfae1eef59efdeeb181998684aa113288254b461b3')throw Error('基线目录快照发生变化');
+ const rows=JSON.parse(bytes)[0].results.map(x=>({
+  id:x.id,active:1,payload:JSON.stringify({...x,identity:JSON.parse(x.identity_info||'null'),member_images:'{}'})
+ }));
+ frozen.identities=new Map(rows.map(r=>[r.id,identityOf(publicAsset(r))]));
+ return rows;
 }
 function index(directory){
  const ids=new Set(),variants=new Map(),sources=new Map(),slots=new Map(),roles=new Map(),members=new Map();
@@ -41,6 +50,8 @@ function index(directory){
  return {ids,variants,sources,slots,roles,members};
 }
 export function plan(scope,directory){
+ const verified=new Map(scope.rows.filter(r=>r.处置.startsWith('跳过')).map(r=>[r.旧版本参考ID,r.旧目录参考ID]));
+ const unique=checkSourceKeys(scope.rows.map(r=>({pool:r.来源池ID,card:r.来源卡面ID,num:r.原卡号})));
  const db=index(directory), groups=new Map(), audit=[],seen=new Set(),reserved=new Set();
  for(const r of scope.rows){
   const pool=r.来源池ID,card=r.来源卡面ID;
@@ -56,13 +67,14 @@ export function plan(scope,directory){
   audit.push(line);
   const conflict=why=>{line.action='冲突';line.reason=why};
   if(r.处置==='隔离')continue;
+  if(!unique(pool,card,num)){conflict('输入来源编号重复或缺失');continue}
   const refs=db.sources.get(card)||[],slot=db.slots.get(key(pool,number(num)))||[];
   if(refs.length>1||refs.some(x=>x.pool!==pool||x.num&&x.num!==number(num))||slot.some(id=>id!==card)){
    conflict('来源换池、换号或重复');continue;
   }
   if(r.处置!=='候选'){
    const target=r.旧版本参考ID,found=db.variants.get(target)||[];
-   if(found.length!==1||found[0].id!==r.旧目录参考ID||!found[0].active||reserved.has(target)
+   if(found.length!==1||scope.identities&&scope.identities.get(found[0].id)!==identityOf(found[0])||found[0].id!==r.旧目录参考ID||!found[0].active||reserved.has(target)
       ||refs.some(x=>x.variant!==target)||r.处置==='跳过已有来源'&&!refs.length)conflict('旧引用需核查');
    reserved.add(target);continue;
   }
@@ -80,6 +92,9 @@ export function plan(scope,directory){
   }
   seen.add(collision);
   const historical=db.roles.get(role)||[];
+  if(historical.some(a=>scope.identities&&scope.identities.get(a.id)!==identityOf(a)||a.variants.some(v=>verified.get(v.id)!==a.id))){
+   conflict('同池同组合存在未对照的人工版本，简称或全名需核查');continue;
+  }
   if(historical.length>1||historical.some(a=>!a.active)){conflict('历史归属不唯一');continue}
   if(!groups.has(id)){
    const identity={pool_id:historical[0]?.pool_id||'shii-'+hash('series:'+r.系列号),cp_id:historical[0]?.cp_id||'cp-'+roleIdentity(ip),variants:{}};
