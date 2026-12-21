@@ -136,4 +136,3 @@ export function rollbackSimulation(db,rows,before){
   db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e}
 }
-
