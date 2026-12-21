@@ -1,6 +1,6 @@
 import {picker} from './bulk-intake.mjs';
 import {displayRole,displayMember} from './role-display.mjs';
-import {validReceipt,combineUnits,faces,poolList,poolKey,priceParts,confirmation,amountOf} from './intake-selection.mjs';
+import {giftDirection,validReceipt,combineUnits,faces,poolList,poolKey,priceParts,confirmation,amountOf} from './intake-selection.mjs';
 import {norm} from './pool-center-core.mjs';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let account,assets=[],state={},key,busy=false,enabled=false,preview=null;
@@ -72,8 +72,9 @@ function renderDraft(){
    (confirmed?'<p>已确认 · 自留 '+l.keep+' 张 · '+esc((l.cost_mode==='prices'?l.prices:l.cost_mode==='unit'&&l.unit_cost?'单价 ¥'+l.unit_cost:amountOf(l)==null?'待补':'行总价 ¥'+(amountOf(l)/100).toFixed(2))+(l.note?' · '+l.note:''))+'</p><button type="button" data-edit="'+i+'">修改</button>':
     '<button type="button" data-card="'+i+'">'+(a?'更换卡面':'搜索选卡 *')+'</button>'+
     '<div class="text-fields">'+make('qty','新增数量 *','number','min="1" step="1"')+make('keep','其中自留 *','number','min="0" step="1"')+
+    (giftDirection(l.evidence)==='ask'?'<label>赠送方向 *<select data-direction="'+i+'"><option value="">请选择</option><option value="received" '+(l.direction==='received'?'selected':'')+'>我收到的赠品</option><option value="sent" '+(l.direction==='sent'?'selected':'')+'>我送出的卡，不入库</option></select></label>':'')+
     '<label>成本方式<select data-cost-mode="'+i+'">'+[['total','本行总价'],['unit','单张成本'],['prices','逐张采购价']].map(([v,t])=>'<option value="'+v+'" '+(l.cost_mode===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
-    (l.cost_mode==='prices'?make('prices','逐张价格（用 + 分隔）'):make('amount','金额（留空待补）','number','min="0" step=".000001"'))+make('note','备注')+'</div>'+
+    (l.cost_mode==='prices'?make('prices','逐张价格（用 + 分隔）'):make('amount',l.needs_amount?'实际金额 *':'金额（留空待补）','number','min="0" step=".000001"'+(l.needs_amount?' required':'')))+make('note','备注')+'</div>'+
     '<details><summary>日期、批次和依据</summary><div class="text-fields">'+make('date','购入日期','date')+make('source','来源','text','list="sources"')+make('batch','批次名称')+make('name','自定义名称')+make('evidence','原文依据 *')+'</div></details>'+
     '<p class="question" id="ask'+i+'">'+esc(issue)+'</p><button type="button" class="primary" data-confirm="'+i+'">确认</button>')+
     '<button type="button" data-remove="'+i+'">移除</button></article>';
@@ -82,7 +83,9 @@ function renderDraft(){
  $('#draft').innerHTML=(d.intent!=='purchase'?'<p class="issue">涉及送出、盘点或更正，不能作为新增采购。请分开处理。</p>':'')+
  [...groups].map(([k,v])=>'<h2>'+esc(k)+'</h2>'+v.join('')).join('')+
  (d.cost_groups||[]).map((g,i)=>`<div class="group-cost">金额范围：${g.indices.map(n=>esc(d.lines[n]?.label||'卡面 '+(n+1))).join('、')}<label>这些卡面的原购入总支出（元）<input type="number" min="0" step=".01" data-group-amount="${i}" value="${esc(g.total_cents===null?'':(g.total_cents/100).toFixed(2))}"></label><label><input type="checkbox" data-group="${i}" ${g.confirmed?'checked':''}>确认仅按以上卡面的购入数量分摊</label><button type="button" data-ungroup="${i}">取消分摊，改为逐项填写成本</button></div>`).join('') + (d.lines.length?'<p id="draftTotal"></p>':'');
-  $('#draft').querySelectorAll('[data-field]').forEach(e=>e.oninput=()=>{const l=d.lines[+e.dataset.row],k=e.dataset.field;l[k==='amount'?(l.cost_mode==='unit'?'unit_cost':'total_amount'):k]=k==='amount'?e.value:['qty','keep'].includes(k)?(e.value===''?null:Number(e.value)):e.value;revised(l)});
+  $('#draft').querySelectorAll('[data-field]').forEach(e=>e.oninput=()=>{const l=d.lines[+e.dataset.row],k=e.dataset.field;if(k==='evidence')delete l.direction;l[k==='amount'?(l.cost_mode==='unit'?'unit_cost':'total_amount'):k]=k==='amount'?e.value:['qty','keep'].includes(k)?(e.value===''?null:Number(e.value)):e.value;revised(l)});
+ $('#draft').querySelectorAll('[data-field="evidence"]').forEach(e=>e.onchange=renderDraft);
+ $('#draft').querySelectorAll('[data-direction]').forEach(e=>e.onchange=()=>{const l=d.lines[+e.dataset.direction];l.direction=e.value;revised(l);$('#ask'+e.dataset.direction).textContent=e.value==='sent'?'送出的卡不能入库，请移除此项':e.value?'请核对收到的数量及成本':'请明确赠送方向'});
  $('#draft').querySelectorAll('[data-cost-mode]').forEach(e=>e.onchange=()=>{d.lines[+e.dataset.costMode].cost_mode=e.value;revised(d.lines[+e.dataset.costMode]);renderDraft()});
  $('#draft').querySelectorAll('[data-card]').forEach(e=>e.onclick=()=>{
   const i=+e.dataset.card,l=d.lines[i],pool=available.find(c=>c.asset.id===l.shared_id)?.pool;
@@ -106,7 +109,7 @@ function renderDraft(){
    if(!available.some(c=>c.asset.id===l.shared_id&&c.id===l.variant_id))throw Error('请先选择所选范围内的卡面');
    if(!Number.isInteger(l.qty)||l.qty<1||!Number.isInteger(l.keep)||l.keep<0||l.keep>l.qty)throw Error('请检查数量和自留');
    if(!l.evidence||!state.text.includes(l.evidence))throw Error('请展开原文依据并核对');
-   if(l.needs_amount&&amountOf(l)==null)throw Error('请核对原文，填写本行实际成本');priceParts(l);l.checked=confirmation(l);
+   if(giftDirection(l.evidence)==='ask'&&l.direction!=='received')throw Error('请明确赠送方向，送出的卡请移除');if(l.needs_amount&&amountOf(l)==null)throw Error('请核对原文，填写本行实际成本');priceParts(l);l.checked=confirmation(l);
   }catch(e){$('#ask'+i).textContent=e.message;return false}
  });
  buttons('edit',l=>revised(l));
@@ -128,7 +131,7 @@ $('#organize').onclick=async()=>{if(busy)return;if(state.draft.lines.length&&!co
 $('#modelCheck').onclick=modelCheck;
 $('#text').oninput=e=>{state.text=e.target.value;for(const l of state.draft.lines)delete l.checked;change();renderDraft()};
 $('#manual').onclick=()=>{state.draft.lines.push({shared_id:'',variant_id:'',qty:1,keep:0,total_cents:null,evidence:state.text,source:'',batch:'',date:'',note:''});state.draft.intent='purchase';change();renderDraft()};
-$('#preview').onclick=async()=>{if(busy)return;busy=true;controls();feedback('正在校验全部卡面…');try{preview=await api('text-intake/preview',{draft:state.draft,text:state.text,pool_ids:state.pool_ids});$('#review').hidden=false;$('#review').innerHTML=`<h2>核对本次新增</h2><p>${preview.rows.length}项 · 共${preview.quantity}张 · 可售${preview.quantity-preview.keep} · 自留${preview.keep}</p><p>已记录成本 ¥${(preview.known_cost/100).toFixed(2)}；${preview.unknown_quantity}张成本待补。</p>${preview.rows.map(r=>{const a=assets.find(a=>a.id===r.shared_id),v=a.variants.find(v=>v.id===Object.keys(r.variant_quantities)[0]);return `<p>${esc(label(a,v))} · ${r.variant_quantities[v.id]}张 · ${r.total_cost===''?'成本待补':'¥'+r.total_cost} · 来源${esc(r.purchase_source||'未填')} · 批次${esc(r.batch_name||'未命名')} · ${esc(r.date||'系统填入今日')}</p>`}).join('')}<button type="button" class="primary" id="save">确认入库</button><button type="button" id="back">返回修改</button>`;$('#back').onclick=()=>{$('#review').hidden=true;feedback('填写内容已保留，可继续修改。')};$('#save').onclick=()=>{state.pending={request_key:crypto.randomUUID(),source:'text',pool_ids:state.pool_ids,draft:state.draft,text:state.text,rows:preview.rows};remember();save()};feedback('整批校验通过，尚未保存。');$('#review').scrollIntoView({block:'start'})}catch(e){errors(e)}finally{busy=false;controls()}};
+$('#preview').onclick=async()=>{if(busy)return;busy=true;controls();feedback('正在校验全部卡面…');try{preview=await api('text-intake/preview',{draft:state.draft,text:state.text,pool_ids:state.pool_ids});$('#review').hidden=false;$('#review').innerHTML=`<h2>核对本次新增</h2><p>${new Set(preview.rows.map(r=>JSON.stringify([r.shared_id,Object.keys(r.variant_quantities)[0]]))).size} 款 · ${preview.rows.length} 笔明细 · 共${preview.quantity}张 · 可售${preview.quantity-preview.keep} · 自留${preview.keep}</p><p>${preview.quantity===preview.unknown_quantity?'':`已记录成本 ¥${(preview.known_cost/100).toFixed(2)} · `}${preview.unknown_quantity}张成本待补。</p>${preview.rows.map(r=>{const a=assets.find(a=>a.id===r.shared_id),v=a.variants.find(v=>v.id===Object.keys(r.variant_quantities)[0]);return `<p>${esc(label(a,v))} · ${r.variant_quantities[v.id]}张 · ${r.total_cost===''?'成本待补':'¥'+r.total_cost} · 来源${esc(r.purchase_source||'未填')} · 批次${esc(r.batch_name||'未命名')} · ${esc(r.date||'系统填入今日')}</p>`}).join('')}<button type="button" class="primary" id="save">确认入库</button><button type="button" id="back">返回修改</button>`;$('#back').onclick=()=>{$('#review').hidden=true;feedback('填写内容已保留，可继续修改。')};$('#save').onclick=()=>{state.pending={request_key:crypto.randomUUID(),source:'text',pool_ids:state.pool_ids,draft:state.draft,text:state.text,rows:preview.rows};remember();save()};feedback('整批校验通过，尚未保存。');$('#review').scrollIntoView({block:'start'})}catch(e){errors(e)}finally{busy=false;controls()}};
 function saved(receipt){if(!validReceipt(receipt,state.pending))return uncertain();state.lastReceipt=receipt;delete state.pending;state.draft={intent:'purchase',lines:[],cost_groups:[],issues:[]};state.text='';$('#text').value='';remember();renderDraft();$('#review').hidden=false
  $('#review').innerHTML='<button type="button" id="viewReceipt">查看入库详情</button>'
  const open=()=>presentReceipt(receipt,()=>{$('#review').hidden=true;$('#text').focus()})

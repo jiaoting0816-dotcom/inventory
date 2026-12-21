@@ -12,7 +12,7 @@ function asset(id,series,names){
 }
 const a=asset('sports','2026.11 鸡运会Starlympics',['Aungpao · A','Aungpao · 隐藏']);
 const b=asset('osaka','2026.12 日本大阪快闪',['CLOVER · 隐藏']);
-const assets=[a,b],draft=()=>structuredPurchase(text,assets),check=d=>d.lines.forEach(l=>l.checked=confirmation(l));
+const assets=[a,b],draft=()=>structuredPurchase(text,assets),check=d=>d.lines.forEach(l=>{if(l.evidence.startsWith("赠送"))l.direction="received";l.checked=confirmation(l)});
 test('scope uses accessible series keys and isolates private names',()=>{
  const all=[...assets,...Array.from({length:4},(_,i)=>({...a,private_pool_id:i+1}))],keys=all.map(poolKey);
  for(const k of [[],keys,[keys[0],keys[0]],['private:other']])assert.throws(()=>intakeScope(all,k));
@@ -103,5 +103,30 @@ test('duplicate, omitted, mispriced and wrong face receipts rejected with reserv
  const receipt=s.intake_receipts[0];assert.equal(validReceipt(receipt,req),true);
  for(const change of [r=>r.lines[1]=r.lines[0],r=>r.lines[1].total_cost++,r=>r.lines[0].variant_id='other',r=>r.lines[1].cost_known=false,r=>r.lines[2].qty++,r=>r.lines.pop()]){
   const r=structuredClone(receipt);change(r);assert.equal(validReceipt(r,req),false);
+ }
+});
+
+test('gift recipient and explicit direction are required independently of generic confirmation',()=>{
+ for(const who of ['买家','客户','朋友']){
+  const t='赠送鸡运会aungpao a 4张给'+who;
+  assert.equal(structuredPurchase(t,assets).intent,'correction');
+  const d=draft();check(d);assert.match(reviewedPurchase(d,assets,t).issues[0].reason,/送出/);
+ }
+ for(const t of ['卖家赠送给我鸡运会aungpao a 4张','收到卖家送给我的鸡运会aungpao a 4张']){
+  const d=structuredPurchase(t,assets);check(d);assert.equal(reviewedPurchase(d,assets,t).quantity,4);
+ }
+ const d=draft();check(d);
+ for(const direction of [undefined,'sent','received']){
+  const l=d.lines[1];l.direction=direction;l.checked=confirmation(l);
+  assert.equal(reviewedPurchase(d,assets,text).issues.length,direction==='received'?0:1);
+ }
+});
+test('untouched unit price is pending like a cleared value, explicit zero remains known',()=>{
+ const d=draft(),l=d.lines[0];l.cost_mode='unit';
+ for(const unit_cost of [undefined,'','0']){
+  l.unit_cost=unit_cost;check(d);
+  const r=reviewedPurchase(d,assets,text);assert.equal(r.unknown_quantity,unit_cost==='0'?0:2);
+  assert.equal(r.rows[0].total_cost,unit_cost==='0'?'0.00':'');
+  l.needs_amount=true;assert.equal(reviewedPurchase(d,assets,text).issues.length,unit_cost==='0'?0:1);delete l.needs_amount;
  }
 });

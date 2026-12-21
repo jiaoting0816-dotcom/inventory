@@ -52,7 +52,7 @@ export function amountOf(l){
  }catch{return null}
 }
 export function confirmation(l){
- return JSON.stringify([l.shared_id,l.variant_id,l.qty,l.keep,l.cost_mode,l.prices,l.total_amount,l.unit_cost,l.total_cents,l.evidence,l.note,l.date,l.source,l.batch,l.name,l.question]);
+ return JSON.stringify([l.shared_id,l.variant_id,l.qty,l.keep,l.cost_mode,l.prices,l.total_amount,l.unit_cost,l.total_cents,l.evidence,l.note,l.date,l.source,l.batch,l.name,l.question,l.direction]);
 }
 // Only collapse independently priced units with identical provenance.
 // Keep group indices, different receipt metadata and each original price intact.
@@ -101,4 +101,13 @@ export function validReceipt(receipt,request){
   if(reserved!==String(row.keep_qty||0).split('-').reduce((s,v)=>s+Number(v),0))return false;
  }
  return index===receipt.lines.length&&qty===receipt.quantity;
+}
+
+// Evaluate the recipient in each clause before proposing a zero-cost purchase.
+export function giftDirection(raw){
+ const s=String(raw||'').replace(/\s/g,'');
+ if(/卖出|售出|赠出|送出|我(?:已|要|在)?(?:赠送|送给)|(?:给|送|赠)(?:了|给)?(?:买家|客户|朋友|顾客|他人|对方|粉丝|别人|她|他)/.test(s))return 'out';
+ if(/获赠|收到.*[送赠]|(?:赠|送)(?:了)?给我|卖家赠我/.test(s))return 'in';
+ if(/赠|送给|白送/.test(s))return 'ask';
+ return '';
 }
