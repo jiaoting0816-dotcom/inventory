@@ -130,3 +130,5 @@ body .sales-order-heading [data-edit-sale]{background:var(--deep);color:#fff}
  #crossForm .gchosen>div{padding:6px}
  #crossForm .gchosen small{display:block;margin:2px 0}
 }
+#detailSales .mobile-profit-note{display:none}
+@media(max-width:760px){#detailSales .mobile-profit-note{display:flex;align-items:center;justify-content:flex-end;font-size:13px}}

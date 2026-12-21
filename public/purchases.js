@@ -38,15 +38,15 @@ function editor(page,entry,action,focus,refresh){
  d.innerHTML=`<header><strong>${view?'入库详情':revoke?'撤销本次入库':'编辑本次入库'}</strong><button data-close aria-label="关闭">×</button></header><main><details ${!exact||entry.closed?'open':''}><summary>原始回执 · ${r.pending?"含待补":money(r.cost)} · ${h(time(r.saved_at))} · ${r.quantity} 张</summary>${r.lines.map(b=>`<p>#${h(b.batch_id)} ${h(b.series)} · ${h(title(b))}　${b.qty} 张 / ${money(cost(b))} ${h(b.date)} ${h(b.purchase_source)} ${h(b.note)}</p>`).join('')}</details>${history.map(c=>`<details><summary>${h(time(c.at))} · ${c.action==='edit'?'更正':'撤销'}记录</summary>${viewChange(c)}</details>`).join('')}
  <section id="p-fields">${view&&orig.length&&!entry.closed?`<p><b>当前总成本　${orig.some(b=>cost(b)==null)?"含待补":money(sum(orig,cost))}</b></p>`:""}${!exact?'<p>早期记录缺少完整批次关联，请到卡面详情逐批更正。</p>':entry.closed?'<p>全部批次已作废，原始凭证已保留。</p>':''}
  ${view||revoke?orig.map(b=>`<p>${h(b.date)} · ${h(b.series)} · ${h(title(b))}　购入 ${b.qty} / 剩 ${b.remaining}　${money(cost(b))} ${h(b.purchase_source)} ${h(b.note)}</p>`).join(''):`<div class="p-filters">${[['date','购入日期'],['purchase_source','来源'],['note','备注']].map(([k,l])=>`<label>${l}<input type="${k==='date'?'date':'text'}" data-meta="${k}" value="${h(common(k))}" placeholder="${unique(orig,k).length>1?'各行不同，留原值':''}"></label>`).join('')}</div>
- <label>成本方式 <em>*</em> <select id="p-mode"><option value="unit">各卡面手填单价</option><option value="total">按购入数量均摊</option></select></label>
+ <label><span class="term-title">成本方式<em>*</em><button class="tip" type="button" aria-label="成本方式说明" data-tip="手填单价显示两位小数，未修改的单价按原精度计算。均摊时按各卡面购入数量分配本次总成本。留空待补，填 0 表示确认零成本。">ⓘ</button></span><select id="p-mode"><option value="unit">各卡面手填单价</option><option value="total">按购入数量均摊</option></select></label>
  <label id="p-amount" hidden>本次实际总成本（元） <input inputmode="decimal" placeholder="待补" value="${orig.some(b=>!b.cost_known)?'':num(sum(orig,cost))}"></label>
- <small id="p-tip"></small><div id="p-rows"></div><button id="p-add">＋ 补入遗漏卡面</button><div id="p-picker" hidden><input type="search" placeholder="搜索系列、组合、成员"><select aria-label="选择遗漏卡面"></select><button>添加</button></div>`}
+ <small id="p-tip" hidden>均摊将重新分配全部购入成本，含已售和已转出的部分。切回单价保留填写。</small><div id="p-rows"></div><button id="p-add">＋ 补入遗漏卡面</button><div id="p-picker" hidden><input type="search" placeholder="搜索系列、组合、成员"><select aria-label="选择遗漏卡面"></select><button>添加</button></div>`}
  ${view?'':`<label class="p-reason">${revoke?'撤销':'更正'}原因 <em>*</em><input id="p-reason" required maxlength="1000" placeholder="请填写原因"></label>`}</section>
  <section id="p-review" hidden></section></main><footer><strong id="p-sum"></strong><div role="status"></div><div><button data-close>${view?'关闭':'取消'}</button>${view?'':'<button id="p-back" hidden>返回修改</button><button id="p-go" class="p-primary"></button>'}</div></footer>`;
  const fields=$('#p-fields'),review=$('#p-review'),mode=$('#p-mode'),total=$('#p-amount input'),go=$('#p-go'),back=$('#p-back'),msg=$('[role=status]');
  d.oncancel=e=>{if(busy)e.preventDefault()};d.onclose=()=>{d.remove();window.scrollTo(0,startY)};d.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>{if(!busy)d.close()});d.showModal();if(view)return;
  function update(){const divide=mode.value==='total';$('#p-amount').hidden=!divide;
- $('#p-tip').textContent=divide?'ⓘ 按全部购入数量重新分配，含已售和已转出的部分。切回单价保留填写。':'ⓘ 单价为两位小数展示，未改单价按原精度计算。留空待补，0 为确认零成本。';
+ $('#p-tip').hidden=!divide;
  const count=sum(rows,b=>+b.qty||0);let seen=0,last=0,amount=0,unknown=0;
  rows.forEach((b,i)=>{const el=$(`[data-idx="${i}"]`),q=+b.qty||0;seen+=q;let value;
  if(divide){const curr=count?Math.round(Math.round(+total.value*100)*seen/count):0;value=total.value===''?null:curr-last;last=curr}

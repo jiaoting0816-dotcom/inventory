@@ -25,3 +25,15 @@ test('help is available on all entry pages and keeps financial definitions',()=>
  }
  for(const note of ['可售数量＋自留数量','买家实付 − 邮费 − 平台手续费','显示设置','净收入减已售成本','系列按赠品原卡池统计','只计一次'])assert.ok(code('workspace.js').includes(note));
 });
+
+test('purchase help has a single entry per editor and keeps actionable warnings',()=>{
+ const detail=code('detail-operations.js'),form=code('purchases.js'),quick=code('experience.js');
+ assert.equal(detail.match(/panels\.help\(['"]intake['"]\)/g)?.length,1);
+ assert.doesNotMatch(detail,/数量为本次新增；成本留空待补/);
+ assert.match(detail,/cols\.includes\('profit'\)\?panels\.help\('profit'\)/);
+ assert.match(form,/aria-label="成本方式说明" data-tip="[^"]+原精度[^"]+零成本/);
+ assert.match(form,/id="p-tip" hidden>[^<]+含已售和已转出/);
+ assert.match(form,/\$\('#p-tip'\)\.hidden=!divide/);
+ assert.doesNotMatch(quick,/包含已售及转为赠品部分|请包含已售和已转为赠品|不填成本则标为/);
+ assert.ok(quick.includes("panels.help('refill')"));
+});
