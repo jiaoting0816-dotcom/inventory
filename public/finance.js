@@ -63,13 +63,13 @@ function salesBySeries(lines,matched=lines){
   if(!series.has(key))series.set(key,[]);
   const refs=db.allocations.filter(a=>a.sale_id===r.id).map(a=>a.batch_id);
   const card=summaryFor(r.item_id)?.cards.find(c=>c.batches.some(b=>refs.includes(b.id)));
-  series.get(key).push(`<div class="p1-sale-line"><b>${esc(window.roleDisplay?.displayRole(i?.ip)||i?.ip)} · ${esc(window.roleDisplay?.displayMember(card?.name||r.member||i?.name)||card?.name||r.member||i?.name)} × ${r.qty}</b>
+  series.get(key).push(`<div class="p1-sale-line"><b>${esc(saleCardName(i?.ip,card?.name||r.member||i?.name))} × ${r.qty}</b>
    <span>${panels.flags('order').net?'净收 '+(r.unassigned?'待分摊':yuan(r.revenue))+(r.ratio!=null&&panels.flags('order').cost?' · 占比 '+(r.ratio*100).toFixed(2)+'%':''):''} ${saleAmounts(r)}</span>
    <div>${db.allocations.filter(a=>a.sale_id===r.id).map(a=>ledger.tag(a)).join(' ')||'<button data-detail="'+r.item_id+'">查看历史记录</button>'}</div></div>${memo.distinct&&r.note?'<small>'+esc(r.note)+'</small>':''}`);
  }
  const gifts=(db.gifts||[]).filter(g=>g.kind==='order'&&g.sent&&g.order_id===lines[0].order_id);
  return '<details class="og-shares" '+(lines.length>1?'open':'')+'><summary>商品分摊与扣减批次</summary>'+[...series].map(([name,html])=>'<h4>'+esc(name)+(matched.some(s=>db.items.find(i=>i.id===s.item_id)?.series===name)?'':' · 其他系列')+'</h4>'+html.join('')).join('')+'</details>'+
- (gifts.length?'<small>整单扣除随单赠品，系列支出按赠品原卡池统计。</small>':'')+gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('')+(memo.note?'<p class="og-note">整单备注　'+esc(memo.note)+'</p>':'');
+ gifts.map(g=>`<p>随单赠品 · ${esc(giftLabel(g))} × ${g.sent} ${panels.flags('order').gift?costText(g.sent_cost,g.cost_known):''}</p>`).join('')+(memo.note?'<p class="og-note">整单备注　'+esc(memo.note)+'</p>':'');
 }
 function csvRows(items,selectedSales){
  const f=displayFields(),rows=[];

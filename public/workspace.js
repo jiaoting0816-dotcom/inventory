@@ -20,21 +20,16 @@ function flags(z){
  const f=Object.fromEntries(keys(z).map(k=>[k,true]))
  return {...f,cost:z==='order'||z==='preview'?f.cogs:f.cost,average:f.avg}
 }
-const help=k=>notes[k]?`<button class="tip" type="button" aria-label="${labels[k]||colsB[k]||'库存范围'}说明" data-tip="${esc(notes[k])}">ⓘ</button>`:''
-let tip
-function hide(){tip?.remove();tip=null}
-function explain(el){
- hide();if(!el?.dataset.tip)return
- tip=document.createElement('div');tip.className='explanation';tip.setAttribute('role','tooltip');tip.textContent=el.dataset.tip;
- (el.closest('dialog')||document.body).append(tip)
- const r=el.getBoundingClientRect()
- tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-10,r.left-20))+'px'
- tip.style.top=(r.bottom+tip.offsetHeight+12>innerHeight?r.top-tip.offsetHeight-4:r.bottom+4)+'px'
-}
-for(const e of ['focusin','click','pointerover'])document.addEventListener(e,ev=>{if(ev.target.matches('[data-tip]'))explain(ev.target);else if(e!=='pointerover')hide()},true)
-document.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'&&e.target.matches('[data-tip]'))hide()})
-document.addEventListener('scroll',hide,true)
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&tip){e.preventDefault();hide()}})
+Object.assign(notes,{average:notes.avg,category:'一级分类的全部库存与销售累计。',series:'二级系列的全部库存与销售累计。',date:'本批次购入的日期。',src:'该批次的采购来源。',counts:'本批原购入数量与仍在库数量。'})
+const help=k=>notes[k]?`<button class="tip" type="button" aria-label="${labels[k]||colsB[k]||({average:'平均单价',category:'一级分类',series:'二级系列',refill:'补录成本',stocktake:'调整库存',intake:'入库成本'})[k]||'库存范围'}说明" data-tip="${esc(notes[k])}">ⓘ</button>`:''
+Object.assign(notes,{
+ profit:'销售利润＝净收入减已售成本，尚未扣除赠品支出。可在「显示设置」中选择对应分区，勾选「扣赠后利润」并保存。',
+ gift:'随单赠品按实际扣减批次计支出。系列按赠品原卡池统计。散装赠品转入时只计一次，日后送出可写在备注里。',
+ after:'扣赠后利润＝销售利润减赠品支出。整单扣本单随单赠品，系列按赠品原属卡池统计。散装转入只计一次。',
+ stocktake:'实际库存包含自留。只调整自留不会改变总量或成本。增加的数量可单独填写单价，减少按扣减批次计成本。',
+ refill:'填写所选批次原始购入总支出，包含已经售出或转作赠品的部分。按原购入数量分摊，填 0 表示确认零成本。',
+ intake:'单价只乘本行数量，行总价只计一次。整笔总额按全部新增数量分摊。留空待补，填 0 表示确认零成本。'
+})
 function settings(initial='home'){
  const f=displayFields()
  accountPanel('显示设置',`<form id="viewSettings">
@@ -115,7 +110,7 @@ function value(x,k){
  if((signed||k==='cogs')&&pending)return (v==null?'':`<span>已知 ${yuan(v)}</span> `)+`<small>${pending} 笔待核算</small>`
  return v==null?'—':`<span class="${signed?v<0?'loss':'gain':''}">${signed&&v>0?'+':signed&&v<0?'−':''}${yuan(signed?Math.abs(v):v)}</span>${pending?'<small>已知部分 · '+pending+(k==='cost'?' 张待补':' 笔待核算')+'</small>':''}`
 }
-function strip(z,x,name){return keys(z).map(k=>`<span>${labels[k]} <span>${ledger.metric(x,k,name,z,value(x,k))}</span></span>`).join('')+ledger.notice(z,x)}
+function strip(z,x,name){return keys(z).map(k=>`<span>${labels[k]}${help(k)} <span>${ledger.metric(x,k,name,z,value(x,k))}</span></span>`).join('')}
 let compactOverview
 function overview(items,selected){
  document.body.classList.toggle('og-sales',view==='sales')
@@ -124,20 +119,20 @@ function overview(items,selected){
  $('#stockScope').hidden=view!=='stock'
  const x=summary()
  const filtered=['#category','#search','#seriesFilter','#roleFilter'].some(s=>$(s).value)||(view==='sales'?saleFilters.hasDate():!!$('#status').value||$('#stockScope').value!=='all')
- $('#stats').innerHTML=(keys('home').length?'<h2>Overview <button type="button" id="ogToggle" aria-expanded="'+!compact+'">'+(compact?'展开':'收起')+'</button></h2>':'')+keys('home').map(k=>`<div class="stat ${k===(x.hasGift?'after':'profit')?'og-key':''}"><span>${labels[k]}${help(k)}</span><strong>${ledger.metric(x,k,'全部累计','home',value(x,k))}</strong></div>`).join('')+ledger.notice('home',x)+
+ $('#stats').innerHTML=(keys('home').length?'<h2>Overview <button type="button" id="ogToggle" aria-expanded="'+!compact+'">'+(compact?'展开':'收起')+'</button></h2>':'')+keys('home').map(k=>`<div class="stat ${k===(x.hasGift?'after':'profit')?'og-key':''}"><span>${labels[k]}${help(k)}</span><strong>${ledger.metric(x,k,'全部累计','home',value(x,k))}</strong></div>`).join('')+
  (filtered?`<div class="zstrip">当前筛选 · ${selected?selected.length+' 条销售':items.length+' 款'} ${strip('home',summary(items,selected),'当前筛选')}</div>`:'')
  if($('#ogToggle'))$('#ogToggle').onclick=()=>{compactOverview=!compact;overview(items,selected)}
 }
 function series(rows,name){
  const cols=keys('series').slice(0,6),x=rows&&summary(cumulativeGroup('series',rows[0]))
- return `<div class="zseries ${x?'':'zheader'}" style="--cols:${cols.length||1}"><b>${x?esc(name):'系列名称'}</b>${cols.map(k=>`<span>${x?'<small>'+labels[k]+'</small>'+ledger.metric(x,k,name+' · 系列累计','series',value(x,k)):labels[k]}</span>`).join('')}<span class="expandText"></span></div>`
+ return `<div class="zseries ${x?'':'zheader'}" style="--cols:${cols.length||1}"><b>${x?esc(name):'系列名称'}</b>${cols.map(k=>`<span>${x?'<small>'+labels[k]+help(k)+'</small>'+ledger.metric(x,k,name+' · 系列累计','series',value(x,k)):labels[k]+help(k)}</span>`).join('')}<span class="expandText"></span></div>`
 }
 function category(rows){return `<div class="zstrip">${strip('cat',summary(cumulativeGroup('category',rows[0])),rows[0].category+' · 分类累计')}</div>${series()}`}
 function extra(rows){
  const pin=keys('series'),cols=[...new Set([...pin.slice(6),...keys('more')])].filter(k=>!pin.slice(0,6).includes(k))
  if(!cols.length)return ''
  const x=summary(cumulativeGroup('series',rows[0]))
- return '<div class="dextra">'+cols.map(k=>'<div><small>'+labels[k]+'</small>'+ledger.metric(x,k,rows[0].series+' · 系列累计','more',value(x,k))+'</div>').join('')+ledger.notice('more',x)+'</div>'
+ return '<div class="dextra">'+cols.map(k=>'<div><small>'+labels[k]+help(k)+'</small>'+ledger.metric(x,k,rows[0].series+' · 系列累计','more',value(x,k))+'</div>').join('')+'</div>'
 }
 return {keys,flags,help,settings,overview,category,series,extra,value,labels:{...labels,...colsB}}
 })()

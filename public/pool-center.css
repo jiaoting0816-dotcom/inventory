@@ -110,6 +110,14 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #28
 @media(min-width:900px){.filters select{max-width:180px}.filters #series{max-width:220px}}
 @media(max-width:680px){.filters input{flex:1 0 100%}.filters select{flex:1 1 43%}.image-retry{max-width:86px}.source-panel{font-size:14px}}
 .entry-groups .card:has(.catalog-number) b{min-height:3em;text-wrap:balance}
-.entry-groups .card:has(.catalog-number) .catalog-number{margin-bottom:auto}
+.entry-groups .card .catalog-number{min-height:1.5em}
+.entry-groups .card [data-card-calculation]{margin-bottom:auto}
+#outsideCount{font-weight:600;color:#90430b}
 .entry-groups .card:has(.catalog-number) .image-retry{min-height:92px;background:#f9f8f2}
 .entry-groups .card:has(.catalog-number) .image{flex:none}
+
+.entry-groups [data-qty],.entry-groups [data-cost]{scroll-margin-block:90px 155px}
+@media(max-width:650px){
+ .entry-groups{padding-bottom:68px}
+ .sticky #total{font-size:13px}
+}

@@ -29,7 +29,7 @@ const cardCount=(()=>{
    return '<label hidden class="xpick">'+(held?'自留':'可售')+'优先扣减<select data-side="'+Number(held)+'"><option value="0">自动 · 大编号优先</option>'+opts.map(b=>'<option value="'+b.id+'">#'+b.id+' · '+esc(b.date)+' · 余 '+b.remaining+' 张'+(panels.flags('detail').cost?' · '+costText(b.remaining_cost,b.cost_known!==false):'')+'</option>').join('')+'</select></label>'
   }
   const field=(c,name,val)=>'<input type="number" inputmode="numeric" aria-label="'+label(c)+' '+name+'" min="0" max="1000000" required value="'+val+'">'
-  root.innerHTML='<fieldset class="mini-stock" data-edit id="detailInputs"><div class="mini-hint"><strong>调整库存</strong><span>实际库存含自留。只改自留不改变总量和成本。</span></div>'+
+  root.innerHTML='<fieldset class="mini-stock" data-edit id="detailInputs"><div class="mini-hint"><strong>调整库存'+panels.help('stocktake')+'</strong></div>'+
    '<div class="mini-lines"><div class="mini-r mini-h"><span>卡面</span><span>原库存</span><span>实际库存 *</span><span>自留 *</span><span>可售</span><span>变化</span></div>'+
    rows.map(({c,i,old,keep})=>'<div class="mini-r" data-mini="'+i+'"><b>'+label(c)+hint(c)+'</b><span>'+old+'</span>'+field(c,'实际库存',old)+field(c,'自留',keep)+'<output></output><span class="mini-change"></span>'+
     select(c,false)+select(c,true)+'<label class="mini-price" hidden>新增单价（元）<input type="number" min="0" max="1000000" step=".01" placeholder="留空待补"></label></div>').join('')+'</div>'+

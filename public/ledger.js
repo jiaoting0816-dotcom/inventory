@@ -55,11 +55,6 @@ function metric(x,k,title,z,html){
  const n=scopes.push({x,k,title,z})-1
  return '<button type="button" class="metric-review" data-ledger="'+n+'" aria-label="'+panels.labels[k]+'明细">'+html+'</button>'
 }
-function notice(z,x){
- const f=panels.flags(z)
- return x.hasGift&&f.profit&&!f.after&&!(z==='more'&&panels.flags('series').after)?
- '<small class="ledger-note">销售利润未扣赠品支出 · <button type="button" class="link-review" data-show-zone="'+z+'">显示设置</button></small>':''
-}
 function table(heads,rows,total){
  return '<div class="rvtable"><table><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+
  rows.map(r=>'<tr>'+r.map((a,i)=>'<td data-col="'+heads[i]+'">'+a+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+
@@ -67,17 +62,14 @@ function table(heads,rows,total){
 }
 function explain({x,k,title,z}){
  const stock=k==='cost',gift=k==='gift',after=k==='after',net=k==='net'
- const stats=v=>'<div>'+panels.labels[v]+'<b>'+panels.value(x,v)+'</b></div>'
+ const stats=v=>'<div>'+panels.labels[v]+panels.help(v)+'<b>'+panels.value(x,v)+'</b></div>'
  const sum=v=>panels.labels[v]+' '+panels.value(x,v)
  const what=s=>label(s)+'<small>'+series(s)+'</small>'
  const link=s=>'<button class="link-review" data-sale-ref="'+s.id+'">#'+(s.order_id||s.id)+' ›</button><small>'+esc(s.date)+'</small>'
  const cols=net?['paid','ship','fee','net']:['net','cogs','profit']
  const keys=stock?['qty','cost']:gift?['gift']:after?['profit','gift','after']:cols
- const note=stock?'可售和自留的剩余批次成本合计。':gift||after?
-  (x.selected?'售出筛选按商品分摊随单赠品，不含散装转入。':'系列按赠品原卡池计支出，散装转入只计一次。整单按全部随单赠品结算。'):
-  '跨池订单只计入本范围的商品分摊金额。'
- let html='<div class="rvstats">'+keys.map(stats).join('')+'</div><p class="rvnote">'+
- (({net:'净收入＝实付 − 邮费 − 平台手续费。',profit:'销售利润＝净收入 − 已售成本。',after:'扣赠后利润＝销售利润 − 赠品支出。'})[k]||'')+note+'</p>'
+ let html='<div class="rvstats">'+keys.map(stats).join('')+'</div>';
+ if(x.selected&&(gift||after))html+='<p class="rvnote">当前售出筛选仅含分摊的随单赠品。</p>';
  if(stock){
   const ids=x.items&&new Set(x.items.flatMap(i=>i.source_ids||[i.id]))
   const bs=db.batches.filter(b=>!b.deletion&&b.remaining&&(!ids||ids.has(b.item_id)))
@@ -110,7 +102,7 @@ document.addEventListener('click',e=>{
  else if(t.batchRef)batch(+t.batchRef)
  else if(t.showZone){e.preventDefault();e.stopPropagation();panels.settings(t.showZone)}
 },true)
-return {metric,notice,tag,clear:()=>{scopes.length=0}}
+return {metric,tag,clear:()=>{scopes.length=0}}
 })()
 function orderGiftCount(lines){
  const ids=new Set(lines.map(s=>s.order_id).filter(Boolean))

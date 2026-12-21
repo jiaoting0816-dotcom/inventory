@@ -10,22 +10,26 @@ function orderNotes(lines){
 function orderGifts(lines){
  return (db.gifts||[]).filter(g=>g.kind==='order'&&g.order_id===lines[0].order_id&&g.sent)
 }
+function saleCardName(group,member){
+ const role=window.roleDisplay?.displayRole(group)||group||'';
+ const label=window.roleDisplay?.displayMember(member)||member||'';
+ return label.toLowerCase().startsWith(role.toLowerCase()+' · ')?label:[role,label].filter(Boolean).join(' · ')
+}
 function orderLineName(l){
  const i=db.items.find(i=>i.id===l.item_id),ids=db.allocations.filter(a=>a.sale_id===l.id).map(a=>a.batch_id)
  const card=summaryFor(l.item_id)?.cards.find(c=>c.batches.some(b=>ids.includes(b.id)))
  const name=card?.name||l.member||i?.name
- return [i?.series,window.roleDisplay?.displayRole(i?.ip)||i?.ip,window.roleDisplay?.displayMember(name)||name].filter(Boolean).join(' · ')
+ return [i?.series,saleCardName(i?.ip,name)].filter(Boolean).join(' · ')
 }
 function orderSettlement(zone,x,count){
- const f=panels.flags(zone),main=count||!f.profit?'after':'profit'
+ const f=panels.flags(zone),main=count&&f.after||!f.profit?'after':'profit'
  const keys=panels.keys(zone).filter(k=>count||k!=='gift'&&(k!=='after'||k===main))
  const blocks=keys.map(k=>{
   const profit=k==='profit'||k==='after'
   const value=profit?signedOrder(x[k]):k==='gift'&&x.giftPending||k==='cogs'&&x.pending?'待补':x[k]==null?'待核算':yuan(x[k])
-  return '<div class="'+(main===k?'og-key':'')+'"><small>'+panels.labels[k]+'</small><b>'+value+'</b></div>'
+  return '<div class="'+(main===k?'og-key':'')+'"><small>'+panels.labels[k]+(panels.help?.(k)||'')+'</small><b>'+value+'</b></div>'
  })
  let html=blocks.length?'<div class="og-totals">'+blocks.join('')+'</div>':''
- if(count&&!f.after)html+='<p class="og-notice">已选 '+count+' 张赠品，销售利润未扣除赠品成本。<button type="button" class="link-review" data-show-zone="'+zone+'">显示设置</button></p>'
  if(x.giftPending&&f.after)html+='<p class="og-notice">赠品成本待补，扣赠后利润待核算。</p>'
  if(x.pending&&(f.profit||f.after))html+='<p class="og-notice">售出成本待补，销售利润待核算。</p>'
  return html
@@ -104,7 +108,7 @@ function editSaleOrder(id,recovery=null){
  <fieldset id="xInputs"><div class="xbar"><b>售出商品</b><small>商品、数量、批次及日期保持不变</small></div>${list}
  <div id="xFees">${orderAmount('gross','买家实付（含邮费）',amount('gross',o?.gross??sale.revenue),true)}${orderAmount('shipping','承担邮费',amount('shipping',o?.shipping||0))}${orderAmount('fee','平台手续费'+panels.help('fee'),amount('fee',o?.fee||0))}
  <label><span class="og-title">售出日期</span><input name="date" type="date" readonly value="${esc(sale.date)}"></label></div>
- <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary><small>只调整差额。散装赠品盒已计支出，仅写备注即可。</small><div id="orderPicker"></div></details>
+ <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary>${panels.help('gift')}<small>仅调整与原单的差额。</small><div id="orderPicker"></div></details>
  <label>整单备注<textarea maxlength="1000" rows="2">${esc(old?.note??note)}</textarea></label></div></fieldset>
  <div id="xBreak"></div>${editHistory(o)}<div id="xError" role="alert"></div>
  <div id="xFoot"><span id="xState" role="status"></span><div><button type="button" id="xCancel">取消</button><button class="primary" id="xSave" type="button" disabled>保存修改</button></div></div></section>`,'')
@@ -171,7 +175,7 @@ function editSaleOrder(id,recovery=null){
   const seq=++nonce
   clearTimeout(timer);approved=null;save.disabled=true;error.textContent='';review.innerHTML='';save.onclick=commit;save.textContent='保存修改'
   const g=picker.update()
-  $('#orderGift summary').textContent=g.sum?'＋ 选择更多赠品（已选 '+g.sum+' 张）':'＋ 添加赠品（选填）'
+  $('#orderGift summary').textContent=g.sum?'＋ 选择更多赠品':'＋ 添加赠品（选填）'
   if(!area.checkValidity()||[...area.querySelectorAll('input')].some(el=>!el.checkValidity())){status.textContent='请核对金额，最多两位小数';return}
   const data={expected_account_id:account,revision,id,request_key:key,gross:val('gross'),shipping:val('shipping')||'0',fee:val('fee')||'0',note:area.querySelector('textarea').value,gifts:picker()}
   status.textContent='正在核对…'

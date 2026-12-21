@@ -108,7 +108,8 @@ test('隐藏指标不泄露赠品成本，历史多条备注与统一备注各�
  assert.deepEqual({...v.orderNotes(a.sales)},{note:'订单备注',distinct:true});
  assert.equal(a.sales[1].note,'独立备注');
  const text=v.orderSettlement('preview',{profit:3569,gift:2320,after:1249},1);
- assert.match(text,/已选 1 张赠品，销售利润未扣除赠品成本/);
+ assert.match(text,/销售利润/);
+ assert.doesNotMatch(text,/已选 1 张赠品|销售利润未扣除赠品成本/);
  assert.doesNotMatch(text,/2320|1249|扣赠后利润|赠品支出/);
 });
 test('旧单无订单标识时按实际销售关联，不以同日或同名合单',()=>{

@@ -1,0 +1,6 @@
+body button.tip[data-tip]{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;color:#285f4f;font:500 15px/1 system-ui;min-width:21px;min-height:21px;width:auto;height:auto;background:transparent;border:0;padding:1px 3px;margin:0;cursor:help;flex:none}
+body button.tip[data-tip]:focus-visible{outline:2px solid #246448;outline-offset:1px}
+body .term-pop{box-sizing:border-box;position:fixed;z-index:5000;max-height:70dvh;overflow:auto;display:flex;gap:8px;align-items:flex-start;width:min(294px,90vw);padding:13px 14px;background:#163e32;color:#fff;border-radius:10px;box-shadow:0 5px 26px #123b2736;font:400 14px/1.6 system-ui;text-align:left;white-space:normal;overflow-wrap:anywhere}
+body .term-pop button{color:white;background:transparent;border:1px solid #a5bdb3;width:27px;min-width:27px;min-height:27px;padding:0;line-height:24px;font-size:19px;margin:0;align-self:flex-start}
+.term-title{display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
+.term-title em{color:#963724;font-style:normal}

@@ -4,7 +4,7 @@ const opt=(k,s)=>'<option value="'+esc(String(k))+'">'+esc(s)+'</option>'
 
 const signed=n=>'<span class="'+(n<0?'loss':'gain')+'">'+(n<0?'−':n>0?'+':'')+money(Math.abs(n))+'</span>'
 const name=g=>window.roleDisplay?.displayRole(g.ip)||g.ip
-const format=x=>name(x.g)+' · '+(x.c.name==='隐藏'?'隐藏':(window.roleDisplay?.displayMember(x.c.name)||x.c.name))
+const format=x=>saleCardName(x.g.ip,x.c.name)
 const previous=openSale
 newBulkSaleButton.onclick=()=>sessionStorage.getItem('p1:bulk-sale:'+me.id)?newBulkSalePanel():openSale(null)
 dialog.addEventListener('close',()=>{if(!q('#crossForm')||!dialog.open)dialog.classList.remove('xsale')})
@@ -34,7 +34,7 @@ openSale=function(id,index=null){
  </section>
  <div id="xLines"></div>
  <div id="xFees">${amount('gross','买家实付（含邮费）','',true)}${amount('shipping','承担邮费','')}${amount('fee','平台手续费'+panels.help('fee'),'')}<label><span class="og-title">售出日期 <em>*</em></span><input name="date" type="date" required value="${today()}"></label></div>
- <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary><small>散装赠品盒已计支出，仅写备注即可。</small><div id="orderPicker"></div></details><details id="xNote"><summary>＋ 销售备注</summary><textarea rows="2" placeholder="选填"></textarea></details></div>
+ <div class="xextras"><details id="orderGift"><summary>＋ 添加赠品（选填）</summary>${panels.help('gift')}<div id="orderPicker"></div></details><details id="xNote"><summary>＋ 销售备注</summary><textarea rows="2" placeholder="选填"></textarea></details></div>
  </fieldset>
  <div id="xBreak"></div>
  <div id="xError" role="alert"></div>
@@ -112,7 +112,7 @@ openSale=function(id,index=null){
    rows.push({item_id:x.item_id,id:x.c.id,qty:String(r.qty),first:r.first})
   }
   const g=gift.update(),gifts=gift()
-  q('#orderGift summary').textContent=gifts.length?'赠品 '+sum(gifts,y=>+y.qty)+' 张'+(panels.flags('preview').gift?' · '+(g.known?money(g.cost):'成本待补'):''):'＋ 添加赠品（选填）'
+  q('#orderGift summary').textContent=gifts.length?'＋ 选择更多赠品':'＋ 添加赠品（选填）'
   q('#xNum').textContent=chosen.length+' 款 · '+count+' 张'
   const data={cross_pool:true,cards:rows,gifts,expected_account_id:me.id,gross:price('gross').value,shipping:price('shipping').value||'0',fee:price('fee').value||'0',date:date.value,note:q('#xNote textarea').value,request_key:crypto.randomUUID()}
   result.innerHTML=''
@@ -131,7 +131,7 @@ openSale=function(id,index=null){
     })
     const net=p.gross-p.shipping-p.fee,flags=panels.flags('preview')
     result.innerHTML=checkoutPreview(p,chosen.map(x=>x.g.series+' · '+format(x)))
-    pending.textContent=!flags.net?'核对完成':'净收入 '+money(net)+' = 实付 '+money(p.gross)+' − 邮费 '+money(p.shipping)+' − 手续费 '+money(p.fee)
+    pending.textContent='核对完成'
     mobileOrderResult(result,pending)
     approved={...data,token:p.token,gift_token:p.gift_token};save.disabled=false
    }catch(err){if(nonce===seq){error.textContent=err.message;pending.textContent='请检查上述信息'}}

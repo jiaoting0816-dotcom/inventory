@@ -34,8 +34,8 @@ function giftPanel(){
  const summary=rows=>rows.reduce((n,g)=>n+g.sent,0)+' 张'+(panels.flags('warehouse').gift?' · 支出 '+costText(rows.reduce((n,g)=>n+g.sent_cost,0),rows.every(g=>!g.sent||g.cost_known!==false)):'');
  const table=rows=>rows.map(g=>`<div class="p1-sale-line"><span>${esc(giftLabel(g))} · 批次 #${g.batch_id}</span><span>${summary([g])}</span>
  ${g.kind==='loose'?`<button data-reverse="${g.id}">更正误转</button>`:'<button data-trace-order="'+Number(g.order_id)+'">订单 #'+Number(g.order_id)+' ›</button>'}</div>`).join('');
- accountPanel('赠品仓库',`<h3>散装赠品 · 累计转入 ${summary(loose)}</h3>
- <p class="hint">转入时一次计支出，不再逐笔登记赠出。误转可冲销原批次后按正确数量转入。</p>
+ accountPanel('赠品仓库',`<h3>散装赠品${panels.help('gift')} · 累计转入 ${summary(loose)}</h3>
+ <p class="hint">误转可冲销原批次后按正确数量转入。</p>
  <button class="primary" id="giftTransfer">批量转入散装赠品</button>
  ${table(loose.slice().reverse())}
  <details><summary>随单赠品 · ${summary(gifts.filter(g=>g.kind==='order'&&g.sent))}</summary>${table(gifts.filter(g=>g.kind==='order'&&g.sent))}</details>
@@ -117,12 +117,13 @@ function orderPicker(root,current,entries,original=[],zone='preview'){
   prior.forEach(y=>pending.delete(y))
   const count=prior.reduce((n,y)=>n+y.sent,0)
   if(count)selected.set(choices.length,count)
-  if(batches.length||count)choices.push({g,c,batches,count,prior,label:[g.series,window.roleDisplay?.displayRole(g.ip)||g.ip,window.roleDisplay?.displayMember(c.name)||c.name].join(' · ')})
+  if(batches.length||count)choices.push({g,c,batches,count,prior,label:[g.series,saleCardName(g.ip,c.name)].join(' · ')})
  }
  root.innerHTML='<div class="gfilters"><select aria-label="赠品分类"></select><select aria-label="赠品卡池"></select><select aria-label="赠品组合或成员"></select><input aria-label="赠品搜索" type="search" placeholder="当前范围内搜索"></div><div class="gpicks"></div><div class="gchosen"></div><strong role="status"></strong>'
  if(pending.size)throw Error('原赠品批次无法定位，请核对原单')
  const chosen=root.querySelector('.gchosen'),drawer=root.closest('#crossForm #orderGift')
- if(drawer)drawer.before(chosen)
+ const selectedTotal=root.querySelector('strong');
+ if(drawer)drawer.before(chosen,selectedTotal)
  else root.prepend(chosen)
  const [cat,pool,role]=root.querySelectorAll('select'),search=root.querySelector('input')
  const opts=(el,label,values,v)=>{el.innerHTML='<option value="">'+label+'</option>'+[...new Set(values)].filter(Boolean).map(x=>`<option value="${esc(x)}">${esc(el===role?window.roleDisplay?.displayRole(x)||x:x)}</option>`).join('');el.value=v||''}
@@ -184,7 +185,8 @@ function orderPicker(root,current,entries,original=[],zone='preview'){
   })
   root.querySelector('.gpicks').innerHTML=list||'没有符合条件的可赠卡面'
   chosen.innerHTML=picks
-  root.querySelector('strong').textContent='已选 '+sum+' 张'+(show?' · 支出 '+costText(cost,known):'')
+  selectedTotal.hidden=!sum;
+  selectedTotal.textContent='已选 '+sum+' 张赠品'+(show?' · 支出 '+costText(cost,known):'')
   return {known,cost,sum}
  }
  root.onclick=e=>{
