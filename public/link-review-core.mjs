@@ -23,11 +23,11 @@ export function sourceMatch(value,records,catalog){
  const record=records.find(r=>r.source_id===m[1]);
  const assetId=record?.saved?.url?.startsWith('/pools?public=')?new URLSearchParams(record.saved.url.split('?')[1]).get('public'):null;
  const asset=catalog.find(a=>record?.saved?.scope==='private'?a.private_pool_id===record.saved.id:
-  a.scope!=='private'&&(a.id===assetId||a.source?.url===u.href||Object.values(a.source_cards||{}).some(x=>x.collection_id===m[1])));
+  a.scope!=='private'&&(a.id===assetId||a.source?.url===u.href||Object.values(a.catalog_refs||{}).some(x=>x.collection_id===m[1])||Object.values(a.source_cards||{}).some(x=>x.collection_id===m[1])));
  if(!record&&!asset)return null;
  const inStock=!!asset&&catalog.some(a=>(asset.private_pool_id?a.private_pool_id===asset.private_pool_id:
   !a.private_pool_id&&a.category===asset.category&&a.series===asset.series)&&a.has_intake);
- return {record,asset,inStock};
+ return {record,asset,inStock,...(asset?.catalog_refs?{catalogUrl:u.href}:{})};
 }
 
 export function needsReview(pool,card){

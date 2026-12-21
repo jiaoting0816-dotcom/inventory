@@ -5,6 +5,7 @@ import {publicAsset,assetImage} from './library.mjs';
 import {ownerPrivateAssets} from './private-pools.mjs';
 import {imageStore} from './images.mjs';
 import {hash} from './accounts.mjs';
+import {directoryMedia} from './catalog-directory.mjs';
 import {shareImage} from './share-images.mjs';
 
 const missing=()=>Object.assign(Error('未找到库存分享'),{status:404});
@@ -113,6 +114,7 @@ export async function shareGet(db,a,path,url){
   const match=/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(source);
   if(match)obj={body:Uint8Array.from(atob(match[2]),x=>x.charCodeAt(0)),httpMetadata:{contentType:match[1]}};
  }
+ if(publicImage&&source?.startsWith('https://'))obj=await directoryMedia(source);
  if(!obj)throw missing();
  const type=obj.httpMetadata.contentType,body=shareImage(obj.body,type);
  if(!body)throw missing();

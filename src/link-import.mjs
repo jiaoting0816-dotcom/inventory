@@ -1,3 +1,4 @@
+import {catalogAsset,sourceDiff} from './catalog-directory.mjs';
 import {normalizeReview,confirmed,fingerprint,invalidate,editable,reviewIssues,changes,recordState} from '../public/link-review-core.mjs';
 import {openPublic,attachPublicBaseline,planPublicUpdate,catalogView} from './public-pool-editor.mjs';
 import {mergePublicGroup,privateMerge} from './link-catalog.mjs';
@@ -16,6 +17,15 @@ async function save(db,row,p){const r=await db.prepare('UPDATE link_imports SET 
 export async function importGet(db,a,id){if(id)return visible(await owned(db,a,id));const r=await db.prepare('SELECT * FROM link_imports WHERE owner_id=? ORDER BY updated_at DESC').bind(a.id).all();return r.results.map(r=>{const p=visible(r);return {id:p.id,name:p.name,source_id:p.source_id,source_url:p.source_url,updated_at:p.updated_at,state:recordState(p),card_count:p.cards.length,confirmed_count:p.cards.filter(confirmed).length,saved:p.saved}})}
 export async function importPost(db,a,action,body,config={roles:{}}){
  const roleIdentity=value=>standardId(config,value);
+ if(action==='catalog-diff'){
+  if(a.role!=='owner')throw Object.assign(Error('仅管理员可检查公共来源'),{status:403});
+  const {id}=collectionURL(body.url);
+  const directory=(await db.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset).map(catalogAsset);
+  if(!directory.some(x=>Object.values(x.catalog_refs||{}).some(c=>c.collection_id===id)))throw Error('来源未收录');
+  const rows=await readPublicJSON('cards');
+  if(!Array.isArray(rows)||!rows.some(c=>c.collection_id===id))throw Error('未收到有效来源资料');
+  return sourceDiff(id,rows,directory);
+ }
  if(action==='open-public')return openPublic(db,a,body.asset_id);
  if(action==='start'){const source=collectionURL(body.url),id=await stable(a.id+':shii:'+source.id),p={source_id:source.id,source_url:source.url,pool_id:await stable(id+':pool'),category:'小卡',name:'',month:'',phase:'meta',cards:[],changes:[],source_count:null};const inserted=await db.prepare('INSERT OR IGNORE INTO link_imports(id,owner_id,source_id,payload,updated_at) VALUES(?,?,?,?,?)').bind(id,a.id,source.id,JSON.stringify(p),now()).run();return {...visible(await owned(db,a,id)),reused:inserted.meta.changes===0}}
  const row=await owned(db,a,body.id),p=normalizeReview(JSON.parse(row.payload));
@@ -94,6 +104,8 @@ export async function importPost(db,a,action,body,config={roles:{}}){
    if(!plan.unchanged)for(let i=0;i<plan.rows.length;i+=20){const part=plan.rows.slice(i,i+20);statements.push(db.prepare('INSERT INTO shared_assets(id,payload,active,created_at) VALUES '+part.map(()=>'(?,?,?,?)').join(',')+' ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,active=excluded.active').bind(...part.flatMap(r=>[r.id,r.payload,r.active,Date.now()])))}
    await attachPublicBaseline(p,plan.rows);result={scope,url:'/pools?public='+plan.rows.find(r=>r.active).id,changed_cards:plan.changes.cards.length,changed_fields:plan.changes.fields,diff:plan.changes,unchanged:!!plan.unchanged};
   }else{
+   const current=(await db.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results;
+   if(current.some(r=>Object.values(catalogAsset(publicAsset(r)).catalog_refs||{}).some(ref=>ref.collection_id===p.source_id)))throw Error('此来源已收录，请从原卡池查看差异，不能重复发布');
    const publication=await db.prepare('SELECT * FROM link_publications WHERE source_id=?').bind(p.source_id).first();if(publication&&publication.import_id!==row.id)throw Error('该来源已发布，请使用原发布账号的导入记录更新');
    statements.push(db.prepare('INSERT INTO link_import_guard(id) SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM link_publications WHERE source_id=? AND import_id<>?) THEN ? ELSE NULL END').bind(p.source_id,row.id,crypto.randomUUID()));
    const existing=(await db.prepare('SELECT * FROM shared_assets').all()).results;

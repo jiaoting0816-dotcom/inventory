@@ -98,3 +98,18 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid #28
 .tile a.pool-edit,.tile a.pool-edit:visited{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;color:#214f3c;background:white;border:1px solid #adbfaf;border-radius:8px;text-decoration:none;font:inherit;font-size:14px;min-height:40px;margin:4px 0;vertical-align:middle}
 .tile a.pool-edit:hover{background:#edf5ed}
 :where(button,a,input,select,summary):focus-visible{outline:3px solid #56876e;outline-offset:2px}
+.collection-tag{display:inline-block;padding:2px 8px;font-size:12px;color:#1b6146;background:#e2f2e8;border-radius:6px;vertical-align:middle}
+.collection-tag.set{color:#794b13;background:#fff0ce}
+.source-panel{padding:8px 0;overflow-wrap:anywhere}
+.source-panel summary{cursor:pointer;color:#235c47}
+.source-panel a{display:inline-block;margin-top:8px}
+.catalog-number{font-size:11px;overflow-wrap:anywhere}
+.entry-groups .card b,.tile>div{overflow-wrap:anywhere;min-width:0}
+.image-retry{font-size:12px;padding:5px;color:#85550e;max-width:100%;min-width:0}
+.filters select{min-width:0}
+@media(min-width:900px){.filters select{max-width:180px}.filters #series{max-width:220px}}
+@media(max-width:680px){.filters input{flex:1 0 100%}.filters select{flex:1 1 43%}.image-retry{max-width:86px}.source-panel{font-size:14px}}
+.entry-groups .card:has(.catalog-number) b{min-height:3em;text-wrap:balance}
+.entry-groups .card:has(.catalog-number) .catalog-number{margin-bottom:auto}
+.entry-groups .card:has(.catalog-number) .image-retry{min-height:92px;background:#f9f8f2}
+.entry-groups .card:has(.catalog-number) .image{flex:none}

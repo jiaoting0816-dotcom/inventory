@@ -67,16 +67,23 @@ function restoreDraft(){
   });
  });
 }
-function duplicate({record,asset,inStock}){
+function duplicate({record,asset,inStock,catalogUrl}){
  const published=!!asset||!!record?.saved;
  const href=asset&&(asset.private_pool_id?'/pools?private='+encodeURIComponent(asset.private_pool_id):'/pools?public='+encodeURIComponent(asset.id));
  const label=!published?'已有导入草稿':inStock?'已导入图库 · 本人已录库存':'已导入图库 · 暂无关联入库记录';
  const canEdit=!!record||account.role==='owner';
- dialog(`<h2>此来源已存在</h2><p><b>${esc(asset?.series||record?.name||'未命名卡池')}</b></p><p>${label}</p><p>不会重复建池或增加库存。检查来源不会自动发布。</p><div class="source-options">
+ dialog(`<h2>此来源已存在</h2><p><b>${esc(asset?.series||record?.name||'未命名卡池')}</b></p><p>${catalogUrl?'已收录 · ':''}${label}</p><p>不会重复建池或增加库存。检查来源不会自动发布。</p><div class="source-options">
  ${canEdit?'<button id="openExisting" class="primary">'+(record&&!record.saved?'继续校对':'编辑已有卡池')+'</button>':''}
  ${record?'<button id="sourceUpdate">检查来源更新</button>':''}
+ ${catalogUrl&&account.role==='owner'?'<button id="sourceDiff">仅检查新增差异</button><div id="diffResult" role="status"></div>':''}
  ${href?'<a href="'+esc(href)+'">查看卡池</a>':''}
  <button id="cancelSource">取消</button></div>`,()=>{
+   if($('#sourceDiff'))$('#sourceDiff').onclick=async e=>{
+    const target=$('#diffResult'),button=e.currentTarget;button.disabled=true;target.textContent='正在比对来源…';
+    try{const diff=await api('link-import/catalog-diff',{url:catalogUrl});
+     target.textContent=['已收录 '+diff.existing+' 款 · 新增 '+diff.added.length+' 款 · 待核 '+diff.conflicts.length+' 款',...diff.added.map(x=>'#'+x.number+' '+x.name)].join('　');
+    }catch{target.textContent='读取来源失败，未更新目录。请重试。'}finally{button.disabled=false}
+   };
    $('#cancelSource').onclick=()=>$('#dialog').close();
    const open=async refresh=>{
     $('#dialog').close();

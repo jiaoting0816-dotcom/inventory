@@ -14,7 +14,7 @@ export function entryCards(asset, query = '', quantities = {}, onlyFilled = fals
   const memberTerms = new Set(terms.filter(term => all.some(card => norm(card.label).includes(term))));
   return all.filter(card => {
     return terms.every(term => memberTerms.has(term)
-      ? norm(card.label).includes(term) : group.includes(term)) &&
+      ? norm(card.label).includes(term) : group.includes(term)||norm(asset.catalog_refs?.[card.id]?.name).includes(term)||norm(asset.catalog_refs?.[card.id]?.number).includes(term)) &&
       (!onlyFilled || Number(quantities[card.id]) > 0);
   });
 }
