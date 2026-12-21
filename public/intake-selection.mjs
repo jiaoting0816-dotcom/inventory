@@ -1,9 +1,10 @@
 
+import {entryGroups} from './pool-entry-filter.mjs';
 import {norm,cards,pools} from './pool-center-core.mjs';
 import {displayMember,displayRole,roleRank} from './role-display.mjs';
 
 export function quickName(series,role){
- const valid=v=>v&&!/^(?:未分类|未分组|未设置|无|通用|默认|其他|待归类|待分类|待确认|请选择.*|[-—]+)$/.test(v);
+ const valid=v=>v&&!/^(?:未指定|未分类|未分组|未设置|无|通用|默认|其他|待归类|待分类|待确认|请选择.*|[-—]+)$/.test(v);
  return [series?.trim(),role?.trim()].filter(valid).join(' · ').slice(0,150);
 }
 export const poolKey=a=>a.private_pool_id?'private:'+a.private_pool_id:JSON.stringify([a.category,a.series]);
@@ -14,18 +15,22 @@ export function intakeScope(assets,ids){
  return selected;
 }
 export function faces(assets){
+ const labels=new Map();
+ for(const g of entryGroups(assets))for(const a of g.viewAssets)labels.set(a,{group:displayRole(g.ip),groupId:g.id,aliases:g.search_aliases});
  return assets.flatMap(a=>cards(a).map(c=>{
   const ref=a.catalog_refs?.[c.id],label=displayMember(c.label);
   const version=label.split(/\s*·\s*/)[1]||label.match(/(?:^|[ -])(隐藏|普卡|SSR|SR|[A-D]|\d+)$/i)?.[1]||'';
-  const title=[a.series,displayRole(a.ip),label,ref?.number].filter(Boolean).join(' · ');
-  return {...c,asset:a,pool:poolKey(a),group:displayRole(a.ip),label,version,title,
-    terms:[title,...(a.search_aliases||[]),ref?.name].filter(Boolean).map(norm)};
+  const {group,groupId,aliases}=labels.get(a);
+  const short=norm(label.split('·')[0])===norm(group)&&version?version:label;
+  const title=[a.series,group,short,ref?.number].filter(Boolean).join(' · ');
+  return {...c,asset:a,pool:poolKey(a),group,groupId,label:short,version,title,
+    terms:[title,...aliases,ref?.name].filter(Boolean).map(norm)};
  })).sort((a,b)=>roleRank(a.asset.ip)-roleRank(b.asset.ip));
 }
 export function filteredFaces(all,{category,pool,group,version,q}){
  if(!pool)return [];
  const terms=String(q||'').trim().split(/\s+/).map(norm);
- return all.filter(c=>c.pool===pool&&(!category||category===c.asset.category)&&(!group||group===c.group)&&(!version||version===c.version)&&terms.every(t=>c.terms.some(s=>s.includes(t))));
+ return all.filter(c=>c.pool===pool&&(!category||category===c.asset.category)&&(!group||group===c.groupId)&&(!version||version===c.version)&&terms.every(t=>c.terms.some(s=>s.includes(t))));
 }
 export function poolList(assets){
  return pools(assets).map(p=>({...p,title:(p.private_pool_id?'我的 · ':'')+p.name,terms:[p.name,...p.sources.map(s=>s.name),...p.assets.flatMap(a=>[a.ip,...(a.search_aliases||[]),...a.variants.map(v=>v.name)])].map(norm)}));
@@ -72,10 +77,28 @@ export function combineUnits(draft,text){
 
 export function validReceipt(receipt,request){
  if(!request?.request_key||receipt?.request_key!==request.request_key||!Array.isArray(receipt.lines)||!receipt.lines.length)return false;
- let qty=0;
- for(const row of receipt.lines){
-  if(!row?.item_id||!row.batch_id||!Number.isSafeInteger(row.qty)||row.qty<=0||typeof row.cost_known!=='boolean'||(row.cost_known&&!Number.isSafeInteger(row.total_cost)))return false;
-  qty+=row.qty;
+ const seen=new Set();
+ let qty=0,index=0;
+ // Receipt rows are appended in request order. One chosen face can split
+ // into saleable / reserved lots, but their cost and quantity must reconcile.
+ for(const row of request.rows){
+  const entries=Object.entries(row.variant_quantities||{}).filter(([,v])=>+v>0);
+  if(entries.length>1)return false;
+  const [variant,n]=entries[0]||['',Number(row.qty)];
+  const known=row.total_cost!==''&&row.total_cost!=null;
+  let left=Number(n),cost=0,reserved=0;
+  if(!Number.isSafeInteger(left)||left<=0)return false;
+  while(left>0){
+   const b=receipt.lines[index++];
+   if(!b?.item_id||!b.batch_id||seen.has(String(b.batch_id))||!Number.isSafeInteger(b.qty)||b.qty<=0||b.qty>left||b.cost_known!==known)return false;
+   if(variant&&b.variant_id!==variant)return false;
+   if(known&&(!Number.isSafeInteger(b.total_cost)||b.total_cost<0))return false;
+   seen.add(String(b.batch_id));left-=b.qty;qty+=b.qty;
+   if(b.reserved)reserved+=b.qty;
+   if(known)cost+=b.total_cost;
+  }
+  if(known&&cost!==Math.round(Number(row.total_cost)*100))return false;
+  if(reserved!==String(row.keep_qty||0).split('-').reduce((s,v)=>s+Number(v),0))return false;
  }
- return qty===receipt.quantity&&qty===request.rows.reduce((sum,r)=>sum+(r.variant_quantities?Object.values(r.variant_quantities).reduce((a,v)=>a+Number(v),0):Number(r.qty)),0);
+ return index===receipt.lines.length&&qty===receipt.quantity;
 }

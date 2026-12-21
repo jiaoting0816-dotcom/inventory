@@ -69,8 +69,39 @@ test('name skips placeholder terms',()=>{
 
 import {validReceipt} from '../public/intake-selection.mjs';
 test('only a matching, complete receipt may clear a pending draft',()=>{
- const req={request_key:'one',rows:[{variant_quantities:{v:2}},{qty:'1'}]};
- const line={item_id:1,batch_id:2,qty:3,cost_known:true,total_cost:0},ok={request_key:'one',quantity:3,lines:[line]};
+ const req={request_key:'one',rows:[{variant_quantities:{v:3},total_cost:'0'}]};
+ const line={item_id:1,batch_id:2,variant_id:"v",qty:3,cost_known:true,total_cost:0},ok={request_key:'one',quantity:3,lines:[line]};
  assert.equal(validReceipt(ok,req),true);
  for(const partial of [null,{}, {...ok,lines:[]},{...ok,request_key:'two'},{...ok,lines:[{...line,qty:1}]}])assert.equal(validReceipt(partial,req),false);
+});
+
+test('do not book the last fee as card price or treat outgoing gifts as incoming',()=>{
+ for(const tail of ['另付运费，价格5','购买价207']){
+  const t='购买鸡运会aungpao隐藏1张，购买价211.27，'+tail,d=structuredPurchase(t,assets);
+  assert.equal(d.lines[0].evidence,t);assert.equal(amountOf(d.lines[0]),null);
+  check(d);assert.ok(reviewedPurchase(d,assets,t).issues.length);
+  d.lines[0].total_amount='211.27';check(d);assert.equal(reviewedPurchase(d,assets,t).known_cost,21127);
+ }
+ const t='赠送给朋友鸡运会aungpao a 4张';
+ assert.equal(structuredPurchase(t,assets).intent,'correction');
+ assert.ok(reviewedPurchase(draft(),assets,t).issues.length);
+ assert.equal(quickName('待归类','未指定'),'');assert.equal(quickName('大阪','未指定'),'大阪');
+});
+test('one CP option for legacy cards plus new assets, original asset and version kept',()=>{
+ const old={...asset('plain','娃卡',['Kingman · 普卡']),ip:'Kingman'};
+ const extra={...asset('sr','娃卡',['King Man · SR','King Man · SSR']),ip:'King Man',cp_id:old.cp_id,pool_id:old.pool_id};
+ const all=faces([old,extra]);
+ assert.equal(new Set(all.map(x=>x.groupId)).size,1);
+ assert.deepEqual(filteredFaces(all,{pool:poolKey(old),group:old.id,q:'king man'}).map(x=>x.asset.id),['plain','sr','sr']);
+ assert.doesNotMatch(faces([b])[0].title,/CLOVER · CLOVER/);
+});
+test('duplicate, omitted, mispriced and wrong face receipts rejected with reserved split',()=>{
+ const d=draft();d.lines[1].keep=1;check(d);
+ const rows=reviewedPurchase(d,assets,text).rows;
+ const req={request_key:'verified-receipt-with-keep',source:'text',rows};
+ const s=emptyState();mutate(s,'intake',{...req,rows:rows.map(x=>applyAsset(x,assets.find(a=>a.id===x.shared_id)))});
+ const receipt=s.intake_receipts[0];assert.equal(validReceipt(receipt,req),true);
+ for(const change of [r=>r.lines[1]=r.lines[0],r=>r.lines[1].total_cost++,r=>r.lines[0].variant_id='other',r=>r.lines[1].cost_known=false,r=>r.lines[2].qty++,r=>r.lines.pop()]){
+  const r=structuredClone(receipt);change(r);assert.equal(validReceipt(r,req),false);
+ }
 });

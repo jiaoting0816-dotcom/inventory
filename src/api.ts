@@ -145,6 +145,7 @@ async function dispatch(req:Request,stage=(_step:string)=>{}){let url=new URL(re
   if(path==='text-intake/organize'){
    const draft=structuredPurchase(body.text,assets);
    if(draft)return json({draft,local:true});
+   if(body.local_only)return json({missing:true});
    if(assets.some(x=>x.private_pool_id))throw Error('私人卡池不发送给模型，请在当前清单手动选卡');
    const {config}=await roleConfig(d);
    return json(await organizeText({db:d,env,account:a.id,body,assets:narrow(body.text,assets.map(x=>displayAsset(x,config)))}));

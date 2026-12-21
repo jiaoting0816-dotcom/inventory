@@ -1,3 +1,4 @@
+import {picker} from './bulk-intake.mjs';
 import {displayRole,displayMember} from './role-display.mjs';
 import {validReceipt,combineUnits,faces,poolList,poolKey,priceParts,confirmation,amountOf} from './intake-selection.mjs';
 import {norm} from './pool-center-core.mjs';
@@ -10,7 +11,7 @@ function feedback(s){$('#feedback').textContent=s}
 function controls(){const pending=!!state.pending;$('#entry').disabled=busy||pending;$('#organize').disabled=busy||!state.pool_ids.length||!!state.modelPending;$('#modelCheck').hidden=!state.modelPending;$('#modelCheck').disabled=busy}
 function change(){preview=null;$('#review').hidden=true;remember()}
 function choices(){return assets.filter(a=>state.pool_ids.includes(poolKey(a)))}
-function label(a,v){return `${a.series} · ${displayRole(a.ip)} · ${displayMember(v.name)||'普卡'}`}
+function label(a,v){return faces([a]).find(c=>c.id===v.id)?.title||a.series}
 function field(i,k,title,type='text',attrs=''){const l=state.draft.lines[i];let value=k==='amount'?(l.cost_mode==='unit'?(l.unit_cost||''):(l.total_amount!==undefined?l.total_amount:(l.total_cents===null?'':(l.total_cents/100).toFixed(2)))):l[k]??'';return `<label>${title}<input data-row="${i}" data-field="${k}" type="${type}" value="${esc(value)}" ${attrs}></label>`}
 let directory=[];
 function renderPools(){
@@ -68,8 +69,8 @@ function renderDraft(){
   const html='<article class="text-line" id="line-'+i+'">'+
    '<header><b>'+esc(a?[a.group,a.label,a.asset.catalog_refs?.[a.id]?.number].filter(Boolean).join(' · '):l.label||'待确认卡面')+'</b><span id="sum'+i+'"></span></header>'+
    '<details><summary>原文及修改对照 <span id="flag'+i+'"></span></summary><p>'+esc(l.evidence)+'</p><p>'+esc(l.original??=(a?.title||l.label||'未选卡')+' · 原自留 '+(l.keep||0)+' · 原数量 '+(l.qty??'待确认')+' · '+(l.prices||l.unit_cost||l.total_amount||(l.total_cents==null?'成本待补':(l.total_cents/100).toFixed(2))))+'</p></details>'+
-   (confirmed?'<p>已确认 · 自留 '+l.keep+' 张 · '+esc(l.prices||l.note||'')+'</p><button type="button" data-edit="'+i+'">修改</button>':
-    '<label>选择卡面 *<select data-card="'+i+'"><option value="">请在所选范围内选卡</option>'+available.map((c,j)=>'<option value="'+j+'" '+(a===c?'selected':'')+'>'+esc((c.asset.private_pool_id?'我的 · ':'')+c.title)+'</option>').join('')+'</select></label>'+
+   (confirmed?'<p>已确认 · 自留 '+l.keep+' 张 · '+esc((l.cost_mode==='prices'?l.prices:l.cost_mode==='unit'&&l.unit_cost?'单价 ¥'+l.unit_cost:amountOf(l)==null?'待补':'行总价 ¥'+(amountOf(l)/100).toFixed(2))+(l.note?' · '+l.note:''))+'</p><button type="button" data-edit="'+i+'">修改</button>':
+    '<button type="button" data-card="'+i+'">'+(a?'更换卡面':'搜索选卡 *')+'</button>'+
     '<div class="text-fields">'+make('qty','新增数量 *','number','min="1" step="1"')+make('keep','其中自留 *','number','min="0" step="1"')+
     '<label>成本方式<select data-cost-mode="'+i+'">'+[['total','本行总价'],['unit','单张成本'],['prices','逐张采购价']].map(([v,t])=>'<option value="'+v+'" '+(l.cost_mode===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
     (l.cost_mode==='prices'?make('prices','逐张价格（用 + 分隔）'):make('amount','金额（留空待补）','number','min="0" step=".000001"'))+make('note','备注')+'</div>'+
@@ -78,12 +79,19 @@ function renderDraft(){
     '<button type="button" data-remove="'+i+'">移除</button></article>';
   groups.get(title).push(html);
  });
- $('#draft').innerHTML=(d.intent!=='purchase'?'<p class="issue">可能是盘点或更正，请进入原库存核对。</p>':'')+
+ $('#draft').innerHTML=(d.intent!=='purchase'?'<p class="issue">涉及送出、盘点或更正，不能作为新增采购。请分开处理。</p>':'')+
  [...groups].map(([k,v])=>'<h2>'+esc(k)+'</h2>'+v.join('')).join('')+
  (d.cost_groups||[]).map((g,i)=>`<div class="group-cost">金额范围：${g.indices.map(n=>esc(d.lines[n]?.label||'卡面 '+(n+1))).join('、')}<label>这些卡面的原购入总支出（元）<input type="number" min="0" step=".01" data-group-amount="${i}" value="${esc(g.total_cents===null?'':(g.total_cents/100).toFixed(2))}"></label><label><input type="checkbox" data-group="${i}" ${g.confirmed?'checked':''}>确认仅按以上卡面的购入数量分摊</label><button type="button" data-ungroup="${i}">取消分摊，改为逐项填写成本</button></div>`).join('') + (d.lines.length?'<p id="draftTotal"></p>':'');
   $('#draft').querySelectorAll('[data-field]').forEach(e=>e.oninput=()=>{const l=d.lines[+e.dataset.row],k=e.dataset.field;l[k==='amount'?(l.cost_mode==='unit'?'unit_cost':'total_amount'):k]=k==='amount'?e.value:['qty','keep'].includes(k)?(e.value===''?null:Number(e.value)):e.value;revised(l)});
  $('#draft').querySelectorAll('[data-cost-mode]').forEach(e=>e.onchange=()=>{d.lines[+e.dataset.costMode].cost_mode=e.value;revised(d.lines[+e.dataset.costMode]);renderDraft()});
- $('#draft').querySelectorAll('[data-card]').forEach(e=>e.onchange=()=>{const l=d.lines[+e.dataset.card];[l.shared_id,l.variant_id]=e.value!==''?[available[e.value].asset.id,available[e.value].id]:['',''];revised(l);renderDraft()});
+ $('#draft').querySelectorAll('[data-card]').forEach(e=>e.onclick=()=>{
+  const i=+e.dataset.card,l=d.lines[i],pool=available.find(c=>c.asset.id===l.shared_id)?.pool;
+  if(!state.pool_ids.length)return feedback('请先勾选卡池');
+  picker(available,poolList(choices()),true,([card])=>{
+   l.shared_id=card.asset.id;l.variant_id=card.id;revised(l);renderDraft();
+   $('#line-'+i)?.scrollIntoView({block:'nearest'});
+  },pool||(state.pool_ids.length===1?state.pool_ids[0]:''));
+ });
  $('#draft').querySelectorAll('[data-group]').forEach(e=>e.onchange=()=>{d.cost_groups[+e.dataset.group].confirmed=e.checked;change();totals()});
  $('#draft').querySelectorAll('[data-group-amount]').forEach(e=>e.oninput=()=>{const g=d.cost_groups[+e.dataset.groupAmount];g.total_cents=e.value===''?null:Math.round(Number(e.value)*100);g.confirmed=false;$('[data-group="'+e.dataset.groupAmount+'"]').checked=false;change();totals()});
  $('#draft').querySelectorAll('[data-ungroup]').forEach(e=>e.onclick=()=>{d.cost_groups.splice(+e.dataset.ungroup,1);change();renderDraft()});
@@ -98,7 +106,7 @@ function renderDraft(){
    if(!available.some(c=>c.asset.id===l.shared_id&&c.id===l.variant_id))throw Error('请先选择所选范围内的卡面');
    if(!Number.isInteger(l.qty)||l.qty<1||!Number.isInteger(l.keep)||l.keep<0||l.keep>l.qty)throw Error('请检查数量和自留');
    if(!l.evidence||!state.text.includes(l.evidence))throw Error('请展开原文依据并核对');
-   priceParts(l);l.checked=confirmation(l);
+   if(l.needs_amount&&amountOf(l)==null)throw Error('请核对原文，填写本行实际成本');priceParts(l);l.checked=confirmation(l);
   }catch(e){$('#ask'+i).textContent=e.message;return false}
  });
  buttons('edit',l=>revised(l));
@@ -115,7 +123,7 @@ function adopt(d){
  $('#choose').open=false;
 }
 function errors(e){$('#feedback').innerHTML=`<b>本批全部未保存，填写内容已保留。</b><ul>${(e.data?.issues||[{reason:e.message}]).map(x=>`<li>${esc(x.series||'')} ${esc(displayRole(x.ip))} ${esc(displayMember(x.member))} ${esc(x.reason)} ${Number.isInteger(x.index)?`<button type="button" data-locate="${x.index}">定位卡面</button>`:''}</li>`).join('')}</ul>`;$('#feedback').querySelectorAll('[data-locate]').forEach(b=>b.onclick=()=>{$('#line-'+b.dataset.locate)?.scrollIntoView({block:'center'});$('#line-'+b.dataset.locate+' input')?.focus()})}
-async function modelCheck(){if(state.draft.lines.length&&!confirm('取回整理结果将替换当前草稿，是否继续？'))return;busy=true;controls();try{const r=await api('text-intake/status?key='+encodeURIComponent(state.modelPending));if(r.rejected){delete state.modelPending;remember();feedback(r.message)}else if(r.draft){adopt(r.draft);delete state.modelPending;remember();renderDraft();feedback('已取回整理清单，请逐项核对后入库。')}else feedback('整理结果尚未确认，原文已保留，可手动添加卡面。')}catch(e){feedback(e.message)}finally{busy=false;controls()}}
+async function modelCheck(){if(state.draft.lines.length&&!confirm('取回整理结果将替换当前草稿，是否继续？'))return;busy=true;controls();try{let r=await api('text-intake/status?key='+encodeURIComponent(state.modelPending));if(r.missing){r=await api('text-intake/organize',{text:state.text,pool_ids:state.pool_ids,request_key:state.modelPending,local_only:true});if(r.missing){delete state.modelPending;remember();return feedback('没有找到已保存的整理结果，可重新整理或手动添加。')}}if(r.rejected){delete state.modelPending;remember();feedback(r.message)}else if(r.draft){adopt(r.draft);delete state.modelPending;remember();renderDraft();feedback('已取回整理清单，请逐项核对后入库。')}else feedback('整理结果尚未确认，原文已保留，可手动添加卡面。')}catch(e){if(e.status===400){delete state.modelPending;remember()}feedback(e.message)}finally{busy=false;controls()}}
 $('#organize').onclick=async()=>{if(busy)return;if(state.draft.lines.length&&!confirm('重新整理将替换当前草稿，是否继续？'))return;busy=true;state.modelPending=crypto.randomUUID();remember();controls();feedback('正在整理，请稍候…');try{const r=await api('text-intake/organize',{text:state.text,pool_ids:state.pool_ids,request_key:state.modelPending});if(r.rejected){delete state.modelPending;remember();feedback(r.message)}else if(r.draft){adopt(r.draft);delete state.modelPending;remember();renderDraft();feedback('已整理为草稿，尚未入库。请核对卡面、数量与金额范围。')}else feedback(r.message)}catch(e){if(e.status===400){delete state.modelPending;remember()}feedback(e.message)}finally{busy=false;controls()}};
 $('#modelCheck').onclick=modelCheck;
 $('#text').oninput=e=>{state.text=e.target.value;for(const l of state.draft.lines)delete l.checked;change();renderDraft()};

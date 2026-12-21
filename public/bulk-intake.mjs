@@ -45,8 +45,8 @@ export function prepareList(list,total=''){
  }
  return rows;
 }
-function picker(all,pools,replace,finish){
- const d=document.createElement('dialog'),chosen=new Set(),filter={};
+export function picker(all,pools,replace,finish,initial=''){
+ const d=document.createElement('dialog'),chosen=new Set(),filter={pool:initial};
  d.className='intakePicker';
  d.innerHTML='<h2>选择卡面</h2><div class="pickGrid"><select aria-label="分类" data-key="category"></select><input type="search" aria-label="搜索卡池" placeholder="搜索卡池" data-key="seriesQuery"><select aria-label="卡池" data-key="pool"></select><select aria-label="组合" data-key="group"></select><select aria-label="版本" data-key="version"></select><input type="search" aria-label="卡面搜索" placeholder="CP、成员或卡号" data-key="q"></div><button id="resetPick">清空筛选</button><div id="pickResults"></div><footer><button id="cancelPick">取消</button><button class="primary" id="finishPick"></button></footer>';
  document.body.append(d);d.onclose=()=>d.remove();
@@ -60,10 +60,10 @@ function picker(all,pools,replace,finish){
   const available=pools.filter(p=>(!filter.category||filter.category===p.category)&&p.terms.some(t=>t.includes(norm(filter.seriesQuery))));
   options('pool','选择卡池',available.map(p=>[p.id,p.title]));
   const inPool=all.filter(c=>c.pool===filter.pool);
-  options('group','全部组合 / 个人',[...new Set(inPool.map(c=>c.group))].map(k=>[k,k]));
-  options('version','全部版本',[...new Set(inPool.filter(c=>!filter.group||c.group===filter.group).map(c=>c.version).filter(Boolean))].map(k=>[k,k]));
+  options('group','全部组合 / 个人',[...new Map(inPool.map(c=>[c.groupId,c.group]))]);
+  options('version','全部版本',[...new Set(inPool.filter(c=>!filter.group||c.groupId===filter.group).map(c=>c.version).filter(Boolean))].map(k=>[k,k]));
   const results=filteredFaces(all,filter);
-  $('#pickResults').innerHTML=filter.pool?results.map(c=>'<button type="button" data-face="'+escape(c.id)+'" aria-pressed="'+chosen.has(c)+'">'+(c.image?'<img loading="lazy" src="'+escape(c.image)+'" alt="">':'<span>暂无图片</span>')+'<strong>'+escape(c.group)+'</strong>'+escape(c.label)+'</button>').join('')||'当前筛选无匹配卡面':'请先选择卡池';
+  $('#pickResults').innerHTML=filter.pool?results.map(c=>'<button type="button" data-face="'+escape(c.id)+'" aria-pressed="'+chosen.has(c)+'">'+(c.image?'<img loading="lazy" src="'+escape(c.image)+'" alt="">':'<span>暂无图片</span>')+'<strong>'+escape(c.group)+'</strong>'+escape([c.label,c.asset.catalog_refs?.[c.id]?.number].filter(Boolean).join(' · '))+'</button>').join('')||'当前筛选无匹配卡面':'请先选择卡池';
   $('#finishPick').textContent='完成选择（'+chosen.size+'）';$('#finishPick').disabled=!chosen.size;
   $('#pickResults').querySelectorAll('img').forEach(img=>img.onerror=()=>img.replaceWith('图片待补'));
   $('#pickResults').querySelectorAll('button').forEach(b=>b.onclick=()=>{
@@ -122,7 +122,7 @@ export function bulkEditor({assets,invalidate,parseBulk}){
  $('#undoLines').onclick=()=>{const [i,r]=undo.pop();list.splice(i,0,r);draw()};
  $('#allocateAll').oninput=invalidate;
  draw();
- return {add,rows(){
+ return {add,title:i=>list[i]?.card?.title,keep:i=>+list[i]?.keep||0,rows(){
   paste();
   const bad=list.find(r=>r.needsCard&&!r.card);
   if(bad)throw Error(bad.input.name+' 未匹配到唯一版本，请点更换选择卡面');

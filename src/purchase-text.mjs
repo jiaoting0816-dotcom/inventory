@@ -34,13 +34,23 @@ export function narrow(text,assets){
  }
  return assets.filter(a=>ids.has(a.id));
 }
+const outbound=text=>/赠送给|赠给|送给|送出|赠出|赠送朋友|送朋友|给朋友|随单赠|卖出|售出/.test(text);
+const priceConflict=clause=>(clause.match(/购买价|购入价|单价|每张|价格/g)||[]).length>1||/另付|另加|运费|邮费|手续费|税费|服务费|包邮|含邮|补差/.test(clause);
 // Conservative offline path for one named card per clause and explicit lists of prices.
 export function structuredPurchase(text,assets){
+ if(outbound(text))return {intent:'correction',lines:[],cost_groups:[],issues:['原文涉及送出或售出，不能作为获赠入库']};
  if(!text?.trim()||text.length>12000||/更正|盘点|自留|估算|补成本|卖出|售出|送出|支出|合计|总价|退回/.test(text))return null;
  const directory=faces(assets),lines=[];
  for(const evidence of clauses(text)){
   const gift=/^(?:获赠|赠送|收到赠品)/.test(evidence);
   const amounts=evidence.match(/(?:购买价|购入价|单价|每张|价格)\s*[：:]?\s*[¥￥]?([0-9]+(?:\.\d{1,2})?(?:\s*[和、,，+]\s*[¥￥]?\d+(?:\.\d{1,2})?)*)\s*元?$/);
+  if(priceConflict(evidence)){
+   const matched=candidates(evidence.split(/购买价|购入价|单价|每张|价格|另付|运费|邮费/)[0],directory);
+   const c=matched.length===1?matched[0]:null;
+   lines.push({shared_id:c?.asset.id||'',variant_id:c?.id||'',label:c?.title||'待核对',qty:Number(evidence.match(/(\d+)\s*张/)?.[1])||null,keep:0,
+    evidence,cost_mode:'total',total_cents:null,needs_amount:true,question:'存在多笔报价或附加费用，请对照原文，填写本行实际采购成本后再确认'});
+   continue;
+  }
   if(gift&&amounts||!gift&&(!amounts||!/^购[买入]/.test(evidence)))return null;
   const label=amounts?evidence.slice(0,amounts.index):evidence;
   const hits=candidates(label,directory);
@@ -62,6 +72,7 @@ export function structuredPurchase(text,assets){
 
 export function reviewedPurchase(draft,assets,text){
  if(typeof text!=='string'||!text.trim()||text.length>12000||!Array.isArray(draft?.lines)||draft.lines.length>200)throw Error('请核对原文和清单');
+ if(outbound(text))return {issues:[{reason:'原文涉及送出或售出，请分开处理，不能作为获赠入库'}]};
  const lines=[],map=[],issues=[];
  for(const [i,l] of draft.lines.entries()){
   map.push([]);
@@ -71,6 +82,7 @@ export function reviewedPurchase(draft,assets,text){
   const add=x=>{map[i].push(lines.length);lines.push(x)};
   try{
    const prices=priceParts(l);
+   if((l.needs_amount||priceConflict(l.evidence||''))&&!prices&&!(l.cost_mode==='unit'?l.unit_cost:l.total_amount))throw Error('请核对多笔金额的归属并填写本行实际成本');
    if(!prices)add(l);
    else prices.forEach((cost,j)=>add({...l,qty:1,keep:j>=prices.length-l.keep?1:0,cost_mode:'total',total_cents:cost,total_amount:undefined}));
   }catch(e){issues.push({index:i,reason:e.message})}
