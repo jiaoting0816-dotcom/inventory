@@ -1,1 +1,12 @@
 fieldset{border:0;padding:0;min-width:0}label{display:block;margin:10px 0}textarea{box-sizing:border-box;width:100%;font:inherit;padding:12px}#pools{width:100%;max-width:650px}button,a{touch-action:manipulation}button{margin:4px}input,select{max-width:100%;box-sizing:border-box;font:inherit;padding:7px}input[type=checkbox]{width:auto}.text-line{border:1px solid #d7dfd3;border-radius:10px;padding:12px;margin:12px 0;background:white}.text-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.text-fields input{width:100%}.text-line select{width:100%}.text-line img{width:35px;height:48px;object-fit:cover;vertical-align:middle;margin-right:10px}.evidence{color:#65705e;font-size:13px;overflow-wrap:anywhere}.issue{color:#8b322d}.group-cost{border:1px solid #d7dfd3;padding:12px;margin:8px 0}#feedback,#review{padding:14px 0;overflow-wrap:anywhere}#review{position:relative;background:#f4f7ef;border-radius:10px;padding:16px}#review a{display:inline-block;margin:6px}.muted{font-size:13px;color:#626b5a}@media(max-width:600px){.text-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.shell{padding:12px}h1{font-size:24px}button{min-height:42px}#pools{height:120px}}
+.poolTop,.text-line header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.select-box,.text-line{padding:14px;border-radius:12px;border:1px solid #d6dfd6;background:white;overflow-wrap:anywhere}
+#pools{max-width:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));max-height:212px;overflow:auto;height:auto}
+#searchPools{margin:8px 0;width:100%}#pools label{display:flex;align-items:center;gap:6px;padding:8px;margin:0;font-size:14px}
+#picked button{background:#e6f4e9;color:#22503c;border:0}#draft h2{margin-top:24px}
+.text-line summary,.select-box summary{cursor:pointer;padding:6px 0;color:#456653}
+.text-line .question{color:#85480a;background:#fff6de;padding:9px;border-radius:7px;margin:6px 0}
+.text-line header span,#draftTotal{font-weight:600;font-variant-numeric:tabular-nums;color:#14553b}
+.text-line label{min-width:0}#draft select,.text-line input{width:100%;min-width:0}
+#draft input[type=checkbox]{width:auto}#review button.primary,#draft button.primary,#preview{background:#205640;color:white}#review p{overflow-wrap:anywhere}
+@media(max-width:600px){#pools{grid-template-columns:1fr;max-height:190px}.text-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.text-line input,select,textarea{font-size:16px}.text-line{padding:10px}}

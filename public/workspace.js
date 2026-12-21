@@ -196,24 +196,23 @@ document.addEventListener('click',async e=>{
 })
 
 
-function bulkLineEditor(header){
+function bulkLineEditor(header,add){
  const area=$('#lineEditor'),box=$('#bulktext')
  const cols=header.split(',')
  area.innerHTML=`<div class="lineInput">${cols.map(k=>{
   const number=['数量','总成本'].includes(k)
   return `<label>${k}${k==='总成本'?panels.help('total'):'<span class="loss"> *</span>'}<input aria-label="${k}" ${number?'type="number" min="'+(k==='数量'?1:0)+'" step="'+(k==='数量'?1:0.01)+'"':'maxlength="150"'}></label>`
  }).join('')}<button type="button">加入清单</button></div>`
- area.querySelector('button').onclick=()=>{
+ area.querySelector('.lineInput > button').onclick=()=>{
   const fields=[...area.querySelectorAll('input')]
   for(const el of fields){
    el.setCustomValidity(!el.value.trim()&&el!==fields.at(-1)?'请填写'+el.getAttribute('aria-label'):'')
    el.oninput=()=>el.setCustomValidity('')
    if(!el.reportValidity())return
   }
-  if(box.value.trim()&&!box.value.startsWith(header+'\n')){$('#error').textContent='已有不同表头，请先完成原清单，或在下方直接按原表头补行。';return}
-  box.value=(box.value.trim()||header)+'\n'+fields.map(el=>'"'+el.value.trim().replaceAll('"','""')+'"').join(',')
-  box.dispatchEvent(new Event('input'))
-  fields.forEach(el=>{if(!['分类','系列','CP'].includes(el.getAttribute('aria-label')))el.value=''})
+  const line=header+'\n'+fields.map(el=>'"'+el.value.trim().replaceAll('"','""')+'"').join(',')
+  try{add(parseBulk(line))}catch(e){$('#error').textContent=e.message;return}
+  fields.forEach(el=>{el.value=''})
   $('#error').textContent=''
  }
 }

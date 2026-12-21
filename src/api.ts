@@ -6,7 +6,8 @@ import {importGet,importPost} from './link-import.mjs';
 import {previewBatchDeletion,previewBatchDeletions} from './batch-deletion.mjs';
 import {validId,validatePrivatePool,ownerPrivateAssets} from './private-pools.mjs';
 import {modelFailure} from './text-model.mjs';
-import {validateTextDraft} from './text-intake-draft.mjs';
+import {intakeScope} from '../public/intake-selection.mjs';
+import {structuredPurchase,narrow,reviewedPurchase} from './purchase-text.mjs';
 import {organizeText} from './text-model.mjs';
 import {previewBatchCorrection} from './batch-correction.mjs';
 import {inventorySummaries,catalogForViewer} from './inventory-summary.mjs';
@@ -136,8 +137,24 @@ async function dispatch(req:Request,stage=(_step:string)=>{}){let url=new URL(re
  else result=await d.prepare('INSERT OR IGNORE INTO private_pools(id,owner_id,payload,published_payload,revision,request_key,updated_at) VALUES(?,?,?,?,1,?,?)').bind(id,a.id,payload,published,body.request_key,now).run();
  if(!result.meta.changes)return json({error:'保存结果待确认，请使用原请求重试或重新载入草稿'},409);return json({ok:true,id,revision:(old?.revision||0)+1,published:!!published});
  }
- if(path==='text-intake/organize'){if(!Array.isArray(body.pool_ids)||!body.pool_ids.length||body.pool_ids.length>5||body.pool_ids.some(x=>typeof x!=='string'))throw Error('请选择1至5个卡池');const all=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const assets=all.filter(x=>body.pool_ids.includes(JSON.stringify([x.category,x.series])));return json(await organizeText({db:d,env,account:a.id,body,assets}))}
- if(path==='text-intake/preview'){const assets=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);const preview=validateTextDraft(body.draft,assets,body.text);if(preview.issues.length)return json(preview,400);const state=JSON.parse(a.payload);mutate(state,'intake',{source:'text',rows:preview.rows.map(r=>applyAsset(r,assets.find(a=>a.id===r.shared_id)))});return json(preview)}
+ if(path==='text-intake/organize'||path==='text-intake/preview'){
+  if(body.expected_account_id!==a.id)return json({error:'账号已变化，请重新核对'},409);
+  const all=(await d.prepare('SELECT * FROM shared_assets WHERE active=1').all()).results.map(publicAsset);
+  const assets=intakeScope([...all,...await ownerPrivateAssets(d,a.id)],body.pool_ids);
+  if(!body.text?.trim()||body.text.length>12000)throw Error('请填写 1 至 12000 字的采购原文');
+  if(path==='text-intake/organize'){
+   const draft=structuredPurchase(body.text,assets);
+   if(draft)return json({draft,local:true});
+   if(assets.some(x=>x.private_pool_id))throw Error('私人卡池不发送给模型，请在当前清单手动选卡');
+   const {config}=await roleConfig(d);
+   return json(await organizeText({db:d,env,account:a.id,body,assets:narrow(body.text,assets.map(x=>displayAsset(x,config)))}));
+  }
+  const preview=reviewedPurchase(body.draft,assets,body.text);
+  if(preview.issues.length)return json(preview,400);
+  const state=JSON.parse(a.payload);
+  mutate(state,'intake',{source:'text',rows:preview.rows.map(r=>applyAsset(r,assets.find(a=>a.id===r.shared_id)))});
+  return json(preview)
+ }
  if(path==='order-edit/preview'||path==='order-edit/save'){
   if(body.expected_account_id!==a.id)return json({error:'账号已变化，请重新核对'},409);
   const {token,...input}=body,state=JSON.parse(a.payload);
@@ -237,7 +254,14 @@ async function dispatch(req:Request,stage=(_step:string)=>{}){let url=new URL(re
  if(path==='allocate-members'){delete body._asset;if(body.shared_id){const asset=await d.prepare('SELECT * FROM shared_assets WHERE id=? AND active=1').bind(String(body.shared_id)).first();if(!asset)throw Error('公共卡款不存在');body._asset=publicAsset(asset)}}
  if(path==='intake'&&body.expected_account_id&&body.expected_account_id!==a.id)return json({error:'登录账号已变化，请刷新页面后在当前账号下重新填写'},409);
  if(path==='intake'&&body.request_key&&JSON.parse(a.payload).intake_requests?.includes(body.request_key))return json({ok:true,receipt:receiptFor(JSON.parse(a.payload),body.request_key)});
- if(path==='intake'||path==='intake/preview'){if(!Array.isArray(body.rows)||!body.rows.length||body.rows.length>500)throw Error('每批支持1至500行');let rows=await d.prepare('SELECT * FROM shared_assets WHERE active=1').all(),assets=[...rows.results.map(publicAsset),...await ownerPrivateAssets(d,a.id)];const {config}=await roleConfig(d);body.rows=body.rows.map(input=>{let r={...input};delete r._asset;delete r._intake_error;let found=r.shared_id?assets.filter(x=>x.id===r.shared_id):!r.item_id&&r.series&&r.ip?assets.filter(x=>(!r.category||x.category===r.category)&&x.series===r.series&&(sameRole(x.ip,r.ip)||!x.private_pool_id&&x.cp_id==='cp-'+standardId(config,r.ip))):[];if(r.shared_id&&!found.length)r._intake_error='卡款不存在、尚未发布或不属于当前账号，请重新选择';if(found.length>1)r._intake_error='存在多个同名卡款，请从共享卡图库明确选择';if(found.length===1&&r.member&&r.version&&!r.variant_quantities){
+ if(path==='intake'||path==='intake/preview'){if(!Array.isArray(body.rows)||!body.rows.length||body.rows.length>500)throw Error('每批支持1至500行');let rows=await d.prepare('SELECT * FROM shared_assets WHERE active=1').all(),assets=[...rows.results.map(publicAsset),...await ownerPrivateAssets(d,a.id)];const {config}=await roleConfig(d);if(body.source==='text'){
+  if(body.expected_account_id!==a.id||!body.request_key)throw Error('请重新核对登录账号和本次清单');
+  const verified=reviewedPurchase(body.draft,intakeScope(assets,body.pool_ids),body.text);
+  if(verified.issues.length)return json(verified,400);
+  if(JSON.stringify(verified.rows)!==JSON.stringify(body.rows))throw Error('清单或卡池已变更，请重新核对');
+  body.rows=verified.rows;
+ }
+ body.rows=body.rows.map(input=>{let r={...input};delete r._asset;delete r._intake_error;let found=r.shared_id?assets.filter(x=>x.id===r.shared_id):!r.item_id&&r.series&&r.ip?assets.filter(x=>(!r.category||x.category===r.category)&&x.series===r.series&&(sameRole(x.ip,r.ip)||!x.private_pool_id&&x.cp_id==='cp-'+standardId(config,r.ip))):[];if(r.shared_id&&!found.length)r._intake_error='卡款不存在、尚未发布或不属于当前账号，请重新选择';if(found.length>1)r._intake_error='存在多个同名卡款，请从共享卡图库明确选择';if(found.length===1&&r.member&&r.version&&!r.variant_quantities){
  const clean=v=>String(v).replace(/[· _-]/g,'').toLowerCase()
  const variants=found[0].variants.filter(v=>clean(v.name)===clean(r.member+r.version)||(r.version==='普卡'&&clean(v.name)===clean(r.member)))
  if(variants.length!==1)r._intake_error='请核对成员和版本，或从卡池中心选卡'
