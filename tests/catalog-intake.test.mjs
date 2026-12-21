@@ -66,3 +66,11 @@ test('name skips placeholder terms',()=>{
  assert.equal(quickName('未分类','请选择角色'),'');assert.equal(quickName('大阪','无'),'大阪');
  assert.equal(quickName('','CLOVER'),'CLOVER');assert.equal(quickName('大阪','CLOVER'),'大阪 · CLOVER');
 });
+
+import {validReceipt} from '../public/intake-selection.mjs';
+test('only a matching, complete receipt may clear a pending draft',()=>{
+ const req={request_key:'one',rows:[{variant_quantities:{v:2}},{qty:'1'}]};
+ const line={item_id:1,batch_id:2,qty:3,cost_known:true,total_cost:0},ok={request_key:'one',quantity:3,lines:[line]};
+ assert.equal(validReceipt(ok,req),true);
+ for(const partial of [null,{}, {...ok,lines:[]},{...ok,request_key:'two'},{...ok,lines:[{...line,qty:1}]}])assert.equal(validReceipt(partial,req),false);
+});

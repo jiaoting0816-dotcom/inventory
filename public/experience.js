@@ -155,15 +155,16 @@ async function saveBulkRequest(body){
  const key='pending-bulk:'+body.expected_account_id,sheet=$('#bulkSheet');
  sheet.disabled=true;
  try{
-  const pending=localStorage.getItem(key);
+  const {validReceipt}=await import('/intake-selection.mjs');const pending=localStorage.getItem(key);
   if(pending){
    if(JSON.parse(pending).request_key!==body.request_key)throw Error('请先核对上次保存');
    const status=await accountRequest('intake/status?key='+encodeURIComponent(body.request_key));
-   if(status.saved){localStorage.removeItem(key);return}
+   if(status.saved===true&&validReceipt(status.receipt,body)){localStorage.removeItem(key);return}
+   if(status.saved!==false)throw Error('原请求结果待确认');
   }else localStorage.setItem(key,JSON.stringify(body));
   const r=await fetch('/api/intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
   const data=await r.json();
-  if(!r.ok||!data.ok)throw Object.assign(Error(data.error||'保存待确认'),{definite:r.status===400});
+  if(!r.ok||!data.ok||!validReceipt(data.receipt,body))throw Object.assign(Error(data.error||'保存待确认'),{definite:r.status===400});
   localStorage.removeItem(key);
  }catch(err){
   if(err.definite){sheet.disabled=false;localStorage.removeItem(key);throw err}

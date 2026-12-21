@@ -69,3 +69,13 @@ export function combineUnits(draft,text){
  }
  return {...draft,lines};
 }
+
+export function validReceipt(receipt,request){
+ if(!request?.request_key||receipt?.request_key!==request.request_key||!Array.isArray(receipt.lines)||!receipt.lines.length)return false;
+ let qty=0;
+ for(const row of receipt.lines){
+  if(!row?.item_id||!row.batch_id||!Number.isSafeInteger(row.qty)||row.qty<=0||typeof row.cost_known!=='boolean'||(row.cost_known&&!Number.isSafeInteger(row.total_cost)))return false;
+  qty+=row.qty;
+ }
+ return qty===receipt.quantity&&qty===request.rows.reduce((sum,r)=>sum+(r.variant_quantities?Object.values(r.variant_quantities).reduce((a,v)=>a+Number(v),0):Number(r.qty)),0);
+}
