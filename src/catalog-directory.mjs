@@ -45,7 +45,8 @@ export async function directoryMedia(source,read=fetch){
  try{
   const url=imageURL(source);
   if(!url?.startsWith('https://img.cards.shiishopping.com/cards/'))return null;
-  const response=await read(url,{redirect:'error',signal:AbortSignal.timeout(10000),cf:{cacheTtl:3600}});
+  // Workers supports manual or follow. Reject all 3xx via response.ok below.
+  const response=await read(url,{redirect:'manual',signal:AbortSignal.timeout(10000),cf:{cacheTtl:3600}});
   const type=response.headers.get('content-type')?.split(';')[0];
   if(!response.ok||!['image/webp','image/png','image/jpeg'].includes(type)||!response.body)return null;
   const reader=response.body.getReader(),parts=[];let total=0;

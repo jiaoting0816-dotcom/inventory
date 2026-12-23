@@ -70,6 +70,25 @@ test('owner-only diff, typed image validation and no redirect or write on failur
  assert.equal(await directoryMedia(url,async()=>new Response('a',{headers:{'Content-Type':'text/html'}})),null);
  assert.equal(await directoryMedia(url,async()=>Response.redirect(url)),null);
 });
+test('public catalog images use Workers-compatible requests and never follow redirects',async()=>{
+ const url='https://img.cards.shiishopping.com/cards/demo.webp';
+ const bytes=Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==','base64');
+ const calls=[];
+ const read=async (href,options)=>{
+  calls.push([href,options.redirect]);
+  return new Response(bytes,{headers:{'Content-Type':'image/webp'}});
+ };
+ const image=await directoryMedia(url,read);
+ assert.deepEqual(calls,[[url,'manual']]);
+ assert.equal(image.httpMetadata.contentType,'image/webp');
+ assert.deepEqual(image.body,new Uint8Array(bytes));
+ const redirected=await directoryMedia(url,async(href,options)=>{
+  calls.push([href,options.redirect]);
+  return new Response(bytes,{status:302,headers:{Location:'https://example.org/other.webp','Content-Type':'image/webp'}});
+ });
+ assert.equal(redirected,null);
+ assert.deepEqual(calls,[[url,'manual'],[url,'manual']]);
+});
 test('new duplicate source slots and moved IDs are all isolated, never first-wins',()=>{
  const rows=[row,{...row,来源卡面ID:'other',原卡号:'7',候选成员或合照:'New'}];
  assert.equal(plan({rows},[]).counts.冲突,2);
